@@ -36,6 +36,8 @@ FORMATS = {
     "a4-paysage":    (297, 210, "A4 paysage"),
     "a5":            (148, 210, "A5 portrait (petit carnet)"),
     "a5-paysage":    (210, 148, "A5 paysage"),
+    "letter":        (215.9, 279.4, "US Letter portrait (8,5 × 11 in)"),
+    "letter-paysage": (279.4, 215.9, "US Letter paysage (11 × 8,5 in)"),
 }
 
 

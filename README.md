@@ -56,6 +56,8 @@ python3 polarsteps_album.py --formats
 | `a4-paysage`  | 29,7 × 21 cm      |                                       |
 | `a5`          | 14,8 × 21 cm      | petit carnet                          |
 | `a5-paysage`  | 21 × 14,8 cm      |                                       |
+| `letter`     | 21,6 × 27,9 cm    | US Letter portrait (8,5 × 11 in)      |
+| `letter-paysage` | 27,9 × 21,6 cm | US Letter paysage (11 × 8,5 in)       |
 | `LxH`         | libre, en mm      | ex. `--format 200x250` (entre 80 et 600 mm) |
 
 La mise en page s'adapte au format : marges et tailles de texte proportionnelles à la page, photo à côté du texte en paysage, grilles de photos réorientées. Choisir le format **avant** de générer : dans Canva, redimensionner un design importé déforme souvent la mise en page.
