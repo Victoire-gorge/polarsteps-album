@@ -1,0 +1,19 @@
+# Données personnelles (export Polarsteps) : ne jamais versionner
+user_data/
+trip/
+trip.json
+locations.json
+*.jpg
+*.jpeg
+*.png
+*.heic
+*.mp4
+
+# Sorties
+*.pdf
+out/
+
+# Python
+__pycache__/
+*.pyc
+.venv/
