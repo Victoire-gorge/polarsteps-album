@@ -193,65 +193,6 @@ def draw_map(route, steps, out, highlight=None, size=(7, 8.5), mini=False, visit
 
 
 # ---------------------------------------------------------------- mise en page
-def justified(ratios, W, H, gap):
-    """Place des photos entières (jamais recadrées) dans une zone W x H (mm), en rangées.
-    Chaque photo garde exactement ses proportions. Renvoie (couverture, [(x, y, w, h)])."""
-    n, best = len(ratios), None
-    for cuts in itertools.product([0, 1], repeat=n - 1):       # toutes les façons de couper en rangées
-        rows, cur = [], [0]
-        for i, c in enumerate(cuts, start=1):
-            if c:
-                rows.append(cur); cur = [i]
-            else:
-                cur.append(i)
-        rows.append(cur)
-        hs = [(W - gap * (len(r) - 1)) / sum(ratios[i] for i in r) for r in rows]
-        avail = H - gap * (len(rows) - 1)
-        sc = min(1.0, avail / sum(hs))                           # on réduit si ça dépasse en hauteur
-        hs = [h * sc for h in hs]
-        area = sum(h * h * ratios[i] for r, h in zip(rows, hs) for i in r)
-        if best is None or area > best[0]:
-            best = (area, rows, hs)
-    area, rows, hs = best
-    total_h = sum(hs) + gap * (len(rows) - 1)
-    y, boxes = (H - total_h) / 2, [None] * n
-    for r, h in zip(rows, hs):
-        row_w = sum(h * ratios[i] for i in r) + gap * (len(r) - 1)
-        x = (W - row_w) / 2
-        for i in r:
-            boxes[i] = (x, y, h * ratios[i], h)
-            x += h * ratios[i] + gap
-        y += h + gap
-    return area / (W * H), boxes
-
-
-def photo_page(imgs, page_w, page_h, k):
-    """Page de 1 à 4 photos entières, chacune dans un cadre à ses proportions exactes."""
-    m, gap = 10 * k, 4 * k
-    _, boxes = justified([w / h for _, (w, h) in imgs], page_w - 2 * m, page_h - 2 * m, gap)
-    cells = "".join(
-        f'<img class="ph" src="{p.name}" style="left:{m + x:.2f}mm;top:{m + y:.2f}mm;width:{w:.2f}mm;height:{h:.2f}mm">'
-        for (p, _), (x, y, w, h) in zip(imgs, boxes))
-    return f'<section class="page photos">{cells}</section>'
-
-
-def chunk(imgs, page_w, page_h, k):
-    """Répartit les photos en pages de 1 à 4 en choisissant les regroupements qui
-    remplissent le mieux les pages (programmation dynamique sur la couverture)."""
-    m, gap = 10 * k, 4 * k
-    W, H = page_w - 2 * m, page_h - 2 * m
-    n = len(imgs)
-    best = [(0.0, [])] + [None] * n          # best[i] = (score, découpage) pour les i premières photos
-    for i in range(1, n + 1):
-        for size in range(1, min(4, i) + 1):
-            grp = imgs[i - size:i]
-            cov, _ = justified([w / h for _, (w, h) in grp], W, H, gap)
-            score = best[i - size][0] + cov - PAGE_COST   # coût par page : favorise le regroupement
-            if best[i] is None or score > best[i][0]:
-                best[i] = (score, best[i - size][1] + [grp])
-    return best[n][1] if n else []
-
-
 CSS = """
 @page { size: __W__mm __H__mm; margin: 0 }
 * { box-sizing: border-box; margin: 0; padding: 0 }
@@ -289,10 +230,11 @@ img { display: block; width: 100%; height: 100%; object-fit: contain }
 
 /* étape */
 .step { padding: 14mm 14mm 12mm; display: flex; flex-direction: column }
-.step .hero { flex: 0 0 auto; align-self: center; margin-bottom: 7mm }
+.step .zone { flex: 0 0 auto; align-self: center; position: relative; margin-bottom: 7mm }
+.step .zone img, .photos img { position: absolute }
 .step .col { flex: 1 1 auto; display: flex; flex-direction: column; min-height: 0; min-width: 0 }
 .land .step { flex-direction: row; padding: 12mm }
-.land .step .hero { margin: 0 9mm 0 0 }
+.land .step .zone { margin: 0 9mm 0 0 }
 .step .head { display: flex; gap: 6mm; align-items: flex-start; padding-bottom: 5mm; border-bottom: 1px solid __LINE__; margin-bottom: 6mm }
 .step .head .meta { flex: 1 }
 .step .num { font-size: 8.5pt; letter-spacing: .2em; text-transform: uppercase; color: __ACCENT__; font-weight: 600 }
@@ -303,7 +245,6 @@ img { display: block; width: 100%; height: 100%; object-fit: contain }
 .step .text p { margin-bottom: 2.4mm; text-align: left; hyphens: auto }
 
 /* pages photo */
-.photos .ph { position: absolute }
 .wide .grid { grid-template-columns: 1fr 1fr 1fr; margin-top: 10mm }
 .wide .stat { padding: 7mm 0 }
 .wide .stats { padding: 16mm 18mm }
@@ -392,25 +333,14 @@ def build(folder, out_pdf, n_steps=None, page_w=210, page_h=280):
         cc = loc.get("country_code")
         w = WEATHER.get(s.get("weather_condition") or "", "")
         temp = f" · {w} {s['weather_temperature']}°C" if s.get("weather_temperature") is not None else ""
-        imgs = list(s["_imgs"])
-        desc_len = len(s.get("description") or "")
-        # au-delà d'une certaine longueur de texte (selon la surface de la page), la photo
-        # principale passe dans les pages photos pour laisser toute la place au récit
-        hero_max = 2600 * (page_w * page_h) / (210 * 280) * (1.25 if landscape else 1)
-        hero = None
-        if imgs and desc_len <= hero_max:
-            # photo principale : de préférence en paysage sur une page portrait, et inversement
-            pref = [i for i, (_, (w, h)) in enumerate(imgs) if (h >= w) == landscape]
-            hero = imgs.pop(pref[0] if pref else 0)
+        photos = json.dumps([{"src": p.name, "r": round(w / h, 5)} for p, (w, h) in s["_imgs"]])
         pages.append(f"""<section class="page step" data-step="{idx}">
-          {f'<div class="hero" data-r="{hero[1][0] / hero[1][1]:.5f}"><img src="{hero[0].name}"></div>' if hero else ''}
+          {f"<div class='zone' data-photos='{esc(photos)}'></div>" if s["_imgs"] else ''}
           <div class="col"><div class="head"><div class="meta"><div class="num">Étape {idx} · {date}</div>
             <h3>{esc(s.get("display_name") or s.get("name"))}</h3>
             <div class="where">{flag(cc)} {esc(loc.get("name"))}, {esc(COUNTRIES_FR.get(cc, loc.get("detail")))}{temp}</div></div>
             <div class="mini"><img src="{mini.name}"></div></div>
           <div class="text">{paragraphs(s.get("description"))}</div></div></section>""")
-        for grp in chunk(imgs, page_w, page_h, k):
-            pages.append(photo_page(grp, page_w, page_h, k))
 
     pages.append(f"""<section class="page end"><div><div class="t">Fin du voyage</div>
       <div class="s">{d0} — {d1}</div></div></section>""")
@@ -430,45 +360,106 @@ def build(folder, out_pdf, n_steps=None, page_w=210, page_h=280):
         pg = b.new_page()
         pg.goto((work / "album.html").as_uri())
         pg.wait_for_load_state("networkidle")
-        report = pg.evaluate("""([land, k, kt]) => {
+        report = pg.evaluate("""([land, k, kt, pageCost, pw, ph]) => {
           const MM = 96 / 25.4, out = [];
-          const queue = [...document.querySelectorAll('.step')];
+
+          // Photos entières : rangées justifiées, chaque cadre aux proportions exactes de sa photo
+          function justified(ratios, W, H, gap) {
+            const n = ratios.length; let best = null;
+            for (let mask = 0; mask < (1 << (n - 1)); mask++) {
+              const rows = [[0]];
+              for (let i = 1; i < n; i++) { if (mask & (1 << (i - 1))) rows.push([i]); else rows[rows.length - 1].push(i); }
+              let hs = rows.map(r => (W - gap * (r.length - 1)) / r.reduce((a, i) => a + ratios[i], 0));
+              const avail = H - gap * (rows.length - 1), tot = hs.reduce((a, b) => a + b, 0);
+              const sc = Math.min(1, avail / tot); hs = hs.map(h => h * sc);
+              let area = 0; rows.forEach((r, j) => r.forEach(i => area += hs[j] * hs[j] * ratios[i]));
+              if (!best || area > best.area) best = {area, rows, hs};
+            }
+            const {rows, hs} = best, boxes = [];
+            let y = (H - hs.reduce((a, b) => a + b, 0) - gap * (rows.length - 1)) / 2;
+            rows.forEach((r, j) => {
+              const h = hs[j], rw = r.reduce((a, i) => a + h * ratios[i], 0) + gap * (r.length - 1);
+              let x = (W - rw) / 2;
+              r.forEach(i => { boxes[i] = [x, y, h * ratios[i], h]; x += h * ratios[i] + gap; });
+              y += h + gap;
+            });
+            return {cov: best.area / (W * H), boxes};
+          }
+          // regroupement des photos restantes en pages de 1 à 4 (programmation dynamique)
+          function chunk(photos, W, H, gap) {
+            const n = photos.length, best = [[0, []]];
+            for (let i = 1; i <= n; i++) {
+              best[i] = null;
+              for (let sz = 1; sz <= Math.min(4, i); sz++) {
+                const grp = photos.slice(i - sz, i);
+                const sc = best[i - sz][0] + justified(grp.map(p => p.r), W, H, gap).cov - pageCost;
+                if (!best[i] || sc > best[i][0]) best[i] = [sc, best[i - sz][1].concat([grp])];
+              }
+            }
+            return n ? best[n][1] : [];
+          }
+          const mkImg = (p, b, unit) => {
+            const im = document.createElement('img'); im.src = p.src;
+            Object.assign(im.style, {left: b[0] + unit, top: b[1] + unit, width: b[2] + unit, height: b[3] + unit});
+            return im;
+          };
+          function photoPage(grp) {
+            const m = 10 * k, gap = 4 * k, sec = document.createElement('section');
+            sec.className = 'page photos';
+            const L = justified(grp.map(p => p.r), pw - 2 * m, ph - 2 * m, gap);
+            grp.forEach((p, i) => { const b = L.boxes[i]; sec.append(mkImg(p, [b[0] + m, b[1] + m, b[2], b[3]], 'mm')); });
+            return sec;
+          }
+
+          const steps = [...document.querySelectorAll('.step')], queue = [...steps];
           while (queue.length) {
             const page = queue.shift();
-            const t = page.querySelector('.text'), h = page.querySelector('.hero');
+            const t = page.querySelector('.text'), col = page.querySelector('.col'), zone = page.querySelector('.zone');
+            const photos = zone ? JSON.parse(zone.dataset.photos) : [];
             const cols = () => { t.style.columnCount = Math.max(1, Math.round(t.clientWidth / MM / (85 * k))); };
             const over = () => { cols(); return t.scrollWidth > t.clientWidth + 2 || t.scrollHeight > t.clientHeight + 2
                                                || page.scrollHeight > page.clientHeight + 2 || page.scrollWidth > page.clientWidth + 2; };
-            let size = land ? 58 : 200;            // % de largeur (paysage) ou mm de hauteur (portrait)
-            const min = land ? 30 : 45 * k, stepv = land ? 3 : 5;
-            // la photo principale garde ses proportions : on fixe la place maximale (hauteur en
-            // portrait, % de largeur en paysage) et le cadre prend la forme exacte de la photo
-            const r = h ? parseFloat(h.dataset.r) : 1;
-            const apply = () => {
-              if (!h) return;
-              let w, hh;
-              if (land) {
-                const maxW = page.clientWidth * size / 100, maxH = page.querySelector('.col').clientHeight || page.clientHeight;
-                w = Math.min(maxW, maxH * r); hh = w / r;
-              } else {
-                const maxW = page.querySelector('.col').clientWidth, maxH = size * MM;
-                w = Math.min(maxW, maxH * r); hh = w / r;
+            // Zone photo de la page texte : place maximale = hauteur (portrait) ou % de largeur (paysage).
+            // On y met le plus de photos possible (jusqu'à 4) tant que chacune reste assez grande.
+            let size = land ? 58 : 220, nOn = 0;
+            const min = land ? 30 : 50 * k, stepv = land ? 3 : 5, minSide = 38 * k * MM, gap = 3 * k * MM;
+            const layoutZone = () => {
+              if (!zone) return;
+              zone.replaceChildren(); zone.style.width = zone.style.height = '0px';
+              const W = land ? page.clientWidth * size / 100 : col.clientWidth;
+              const H = land ? col.clientHeight : size * MM;
+              let L = null; nOn = 1;
+              for (let n = Math.min(4, photos.length); n >= 1; n--) {
+                const c = justified(photos.slice(0, n).map(p => p.r), W, H, gap);
+                if (c.boxes.every(b => Math.min(b[2], b[3]) >= minSide) || n === 1) { L = c; nOn = n; break; }
               }
-              h.style.width = w + 'px'; h.style.height = hh + 'px'; h.style.flex = '0 0 auto';
+              const x0 = Math.min(...L.boxes.map(b => b[0])), y0 = Math.min(...L.boxes.map(b => b[1]));
+              const x1 = Math.max(...L.boxes.map(b => b[0] + b[2])), y1 = Math.max(...L.boxes.map(b => b[1] + b[3]));
+              zone.style.width = (x1 - x0) + 'px'; zone.style.height = (y1 - y0) + 'px';
+              photos.slice(0, nOn).forEach((p, i) => { const b = L.boxes[i]; zone.append(mkImg(p, [b[0] - x0, b[1] - y0, b[2], b[3]], 'px')); });
             };
-            apply();
-            while (h && over() && size > min) { size -= stepv; apply(); }
+            layoutZone();
+            while (zone && over() && size > min) { size -= stepv; layoutZone(); }
             let fs = parseFloat(t.style.fontSize) || 9.5 * kt;
             while (over() && fs > 8.5 * kt) { fs -= 0.25; t.style.fontSize = fs + 'pt'; }
+            if (zone) page.dataset.rest = JSON.stringify(photos.slice(nOn));
             // texte encore trop long : la suite passe sur une page "(suite)"
             if (over()) {
               const cont = document.createElement('section');
               cont.className = 'page step cont'; cont.dataset.step = page.dataset.step.split(' (')[0] + ' (suite)';
               const head = page.querySelector('.head').cloneNode(true);
               const num = head.querySelector('.num'); if (!num.textContent.endsWith(' · suite')) num.textContent += ' · suite';
-              const col = document.createElement('div'); col.className = 'col';
+              const col2 = document.createElement('div'); col2.className = 'col';
               const t2 = document.createElement('div'); t2.className = 'text'; t2.style.fontSize = fs + 'pt';
-              col.append(head, t2); cont.append(col); page.after(cont);
+              col2.append(head, t2); page.after(cont);
+              // les photos restantes accompagnent aussi la page "suite"
+              const rest = photos.slice(nOn);
+              if (rest.length) {
+                const z2 = document.createElement('div'); z2.className = 'zone';
+                z2.dataset.photos = JSON.stringify(rest); cont.append(z2);
+                page.dataset.rest = '[]';
+              }
+              cont.append(col2);
               while (over()) {
                 const ps = t.querySelectorAll('p');
                 const last = ps[ps.length - 1];
@@ -482,10 +473,20 @@ def build(folder, out_pdf, n_steps=None, page_w=210, page_h=280):
               }
               queue.unshift(cont);
             }
-            out.push({step: page.dataset.step, hero: h ? Math.round(size) + (land ? '%' : 'mm') : '-', fs: +fs.toFixed(2), overflow: over()});
+            out.push({step: page.dataset.step, photos_page_texte: zone ? nOn + '/' + photos.length : '-', fs: +fs.toFixed(2), overflow: over()});
+          }
+          // photos restantes : pages photo juste après le texte de l'étape (et ses pages "suite")
+          for (const page of document.querySelectorAll('.step')) {
+            const rest = JSON.parse(page.dataset.rest || '[]');
+            if (!rest.length) continue;
+            let anchor = page;
+            while (anchor.nextElementSibling && anchor.nextElementSibling.classList.contains('cont')) anchor = anchor.nextElementSibling;
+            const m = 10 * k;
+            for (const grp of chunk(rest, pw - 2 * m, ph - 2 * m, 4 * k)) { const sec = photoPage(grp); anchor.after(sec); anchor = sec; }
           }
           return out;
-        }""", [landscape, k, kt])
+        }""", [landscape, k, kt, PAGE_COST, page_w, page_h])
+        pg.wait_for_load_state("networkidle")
         pg.pdf(path=str(out_pdf), width=f"{page_w}mm", height=f"{page_h}mm", print_background=True)
         b.close()
     return report, work

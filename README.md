@@ -7,10 +7,10 @@ Transforme un export Polarsteps en **album photo PDF**, dans l'esprit des livres
 - une couverture photo avec le titre du voyage, le résumé et les dates ;
 - une page « Le voyage en chiffres » (jours, kilomètres, pays, étapes, photos) ;
 - une carte de l'itinéraire complet ;
-- pour chaque étape : une grande photo, le titre, la date, le lieu, le drapeau, la météo, une mini-carte qui situe l'étape, le récit, puis des pages de photos (1 à 4 par page) ;
+- pour chaque étape : le titre, la date, le lieu, le drapeau, la météo, une mini-carte qui situe l'étape et le récit, **avec le plus possible de ses photos sur la même page** (jusqu'à 4) ; les photos restantes suivent immédiatement, sur des pages de 1 à 4 photos. Les photos d'une étape ne sont jamais placées avant son texte ;
 - une page de fin.
 
-Les textes longs sont ajustés automatiquement (photo principale réduite, police légèrement plus petite, puis page « suite » si besoin).
+Les textes longs sont ajustés automatiquement (zone photo réduite, police légèrement plus petite, puis page « suite » si besoin, qui accueille elle aussi des photos de l'étape).
 
 ## 1. Récupérer ses données Polarsteps
 
