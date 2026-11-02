@@ -10,7 +10,7 @@ Transforme un export Polarsteps en **album photo PDF**, dans l'esprit des livres
 - pour chaque étape : une grande photo, le titre, la date, le lieu, le drapeau, la météo, une mini-carte qui situe l'étape, le texte sur deux colonnes, puis des pages de photos (1 à 4 par page) ;
 - une page de fin.
 
-Les textes trop longs sont ajustés automatiquement (photo principale réduite, puis police légèrement plus petite) pour tenir sur la page.
+Les textes longs sont ajustés automatiquement (photo principale réduite, police légèrement plus petite, puis page « suite » si besoin).
 
 ## 1. Récupérer ses données Polarsteps
 
@@ -37,9 +37,30 @@ python3 polarsteps_album.py chemin/vers/trip/mon-voyage_123456 album_test.pdf --
 # album complet
 python3 polarsteps_album.py chemin/vers/trip/mon-voyage_123456 album.pdf
 
-# autre format de page (largeur x hauteur en mm), ex. carré 21 x 21
-python3 polarsteps_album.py chemin/vers/trip/mon-voyage_123456 album.pdf --format 210x210
+# choisir le format de l'album
+python3 polarsteps_album.py chemin/vers/trip/mon-voyage_123456 album.pdf --format carre
+
+# lister les formats disponibles
+python3 polarsteps_album.py --formats
 ```
+
+### Formats
+
+| `--format`    | Dimensions        | Remarque                              |
+|---------------|-------------------|---------------------------------------|
+| `portrait`    | 21 × 28 cm        | par défaut, proche des livres Polarsteps |
+| `paysage`     | 28 × 21 cm        | photo à gauche, récit à droite        |
+| `carre`       | 21 × 21 cm        |                                       |
+| `grand-carre` | 30 × 30 cm        |                                       |
+| `a4`          | 21 × 29,7 cm      |                                       |
+| `a4-paysage`  | 29,7 × 21 cm      |                                       |
+| `a5`          | 14,8 × 21 cm      | petit carnet                          |
+| `a5-paysage`  | 21 × 14,8 cm      |                                       |
+| `LxH`         | libre, en mm      | ex. `--format 200x250` (entre 80 et 600 mm) |
+
+La mise en page s'adapte au format : marges et tailles de texte proportionnelles à la page, photo à côté du texte en paysage, grilles de photos réorientées. Choisir le format **avant** de générer : dans Canva, redimensionner un design importé déforme souvent la mise en page.
+
+Si un récit est trop long pour la page (petits formats), la police est légèrement réduite, puis le texte continue sur une page « suite » ; il n'est jamais coupé.
 
 ## 4. Ouvrir dans Canva
 

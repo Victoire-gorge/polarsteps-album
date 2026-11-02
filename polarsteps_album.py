@@ -3,7 +3,8 @@
 Polarsteps -> album PDF (importable et modifiable dans Canva).
 
 Usage :
-  python3 polarsteps_album.py <dossier_du_voyage> <sortie.pdf> [--steps 3] [--format 210x280]
+  python3 polarsteps_album.py <dossier_du_voyage> <sortie.pdf> [--format carre] [--steps 3]
+  python3 polarsteps_album.py --formats      # liste des formats
 
 <dossier_du_voyage> = le dossier du voyage dans l'export Polarsteps
 (celui qui contient trip.json, locations.json et un sous-dossier par étape).
@@ -24,6 +25,34 @@ LINE = "#E5E7EB"
 PAPER = "#FFFFFF"
 TITLE_FONT = "Lora"     # existe dans Canva
 BODY_FONT = "Inter"     # existe dans Canva
+
+# formats d'album prêts à l'emploi (largeur x hauteur en mm)
+FORMATS = {
+    "portrait":      (210, 280, "Portrait 21 × 28 cm (proche des livres Polarsteps)"),
+    "paysage":       (280, 210, "Paysage 28 × 21 cm"),
+    "carre":         (210, 210, "Carré 21 × 21 cm"),
+    "grand-carre":   (300, 300, "Grand carré 30 × 30 cm"),
+    "a4":            (210, 297, "A4 portrait"),
+    "a4-paysage":    (297, 210, "A4 paysage"),
+    "a5":            (148, 210, "A5 portrait (petit carnet)"),
+    "a5-paysage":    (210, 148, "A5 paysage"),
+}
+
+
+def parse_format(value):
+    """'carre', 'a4-paysage'... ou dimensions libres '200x250' (mm)."""
+    v = value.strip().lower().replace("é", "e")
+    if v in FORMATS:
+        return FORMATS[v][:2]
+    m = re.fullmatch(r"(\d+(?:[.,]\d+)?)\s*[x×]\s*(\d+(?:[.,]\d+)?)", v)
+    if not m:
+        raise SystemExit(f"Format inconnu : {value!r}. Formats disponibles : {', '.join(FORMATS)} "
+                         "ou largeur x hauteur en mm (ex. 200x250).")
+    w, h = (float(x.replace(",", ".")) for x in m.groups())
+    if not (80 <= w <= 600 and 80 <= h <= 600):
+        raise SystemExit("Dimensions hors limites (entre 80 et 600 mm).")
+    return w, h
+
 
 COUNTRIES_FR = {
     "KH": "Cambodge", "LA": "Laos", "TH": "Thaïlande", "MY": "Malaisie", "SG": "Singapour",
@@ -152,7 +181,7 @@ def draw_map(route, steps, out, highlight=None, size=(7, 8.5), mini=False, visit
 
 
 # ---------------------------------------------------------------- mise en page
-def photo_page(imgs):
+def photo_page(imgs, landscape_page=False):
     """imgs: liste de (chemin, (w,h)). Renvoie le HTML d'une page de photos (1 à 4)."""
     n = len(imgs)
     cells = [f'<div class="ph"><img src="{p.name}"></div>' for p, _ in imgs]
@@ -160,9 +189,9 @@ def photo_page(imgs):
         cls = "g1"
     elif n == 2:
         land = all(w >= h for _, (w, h) in imgs)
-        cls = "g2v" if land else "g2h"
+        cls = "g2v" if land and not landscape_page else "g2h"
     elif n == 3:
-        cls = "g3"
+        cls = "g3l" if landscape_page else "g3"
     else:
         cls = "g4"
     return f'<section class="page photos {cls}">{"".join(cells)}</section>'
@@ -213,13 +242,16 @@ img { display: block; width: 100%; height: 100%; object-fit: cover }
 /* étape */
 .step { padding: 14mm 14mm 12mm; display: flex; flex-direction: column }
 .step .hero { flex: 0 0 auto; border-radius: 1.5mm; overflow: hidden; margin-bottom: 7mm }
+.step .col { flex: 1 1 auto; display: flex; flex-direction: column; min-height: 0; min-width: 0 }
+.land .step { flex-direction: row; padding: 12mm }
+.land .step .hero { height: auto !important; margin: 0 9mm 0 0 }
 .step .head { display: flex; gap: 6mm; align-items: flex-start; padding-bottom: 5mm; border-bottom: 1px solid __LINE__; margin-bottom: 6mm }
 .step .head .meta { flex: 1 }
 .step .num { font-size: 8.5pt; letter-spacing: .2em; text-transform: uppercase; color: __ACCENT__; font-weight: 600 }
 .step h3 { font-family: '__TITLE__', serif; font-size: 21pt; line-height: 1.15; margin: 2mm 0 2.5mm; font-weight: 700 }
 .step .where { font-size: 10pt; color: __MUTED__; line-height: 1.5 }
 .step .mini { flex: 0 0 30mm; height: 30mm; border-radius: 50%; overflow: hidden; border: 1px solid __LINE__ }
-.step .text { flex: 1 1 auto; column-count: 2; column-gap: 8mm; font-size: __FS__pt; line-height: 1.5; overflow: hidden; column-fill: auto }
+.step .text { flex: 1 1 auto; min-height: 0; column-count: 2; column-gap: 8mm; font-size: __FS__pt; line-height: 1.5; overflow: hidden; column-fill: auto }
 .step .text p { margin-bottom: 2.4mm; text-align: left; hyphens: auto }
 
 /* pages photo */
@@ -230,6 +262,10 @@ img { display: block; width: 100%; height: 100%; object-fit: cover }
 .g2h { grid-template: 1fr / 1fr 1fr }
 .g3 { grid-template: 1.4fr 1fr / 1fr 1fr } .g3 .ph:first-child { grid-column: 1 / 3 }
 .g4 { grid-template: 1fr 1fr / 1fr 1fr }
+.g3l { grid-template: 1fr 1fr / 1.5fr 1fr } .g3l .ph:first-child { grid-row: 1 / 3 }
+.wide .grid { grid-template-columns: 1fr 1fr 1fr; margin-top: 10mm }
+.wide .stat { padding: 7mm 0 }
+.wide .stats { padding: 16mm 18mm }
 
 /* fin */
 .end { display: flex; align-items: center; justify-content: center; text-align: center; padding: 30mm }
@@ -244,6 +280,7 @@ def build(folder, out_pdf, n_steps=None, page_w=210, page_h=280):
     tz = trip.get("timezone_id") or "Europe/Paris"
     all_steps = steps
     work = Path(tempfile.mkdtemp(prefix="album_"))
+    landscape = page_w / page_h > 1.15
 
     # ---- photos
     for s in all_steps:
@@ -312,24 +349,31 @@ def build(folder, out_pdf, n_steps=None, page_w=210, page_h=280):
         temp = f" · {w} {s['weather_temperature']}°C" if s.get("weather_temperature") is not None else ""
         imgs = list(s["_imgs"])
         desc_len = len(s.get("description") or "")
-        hero = imgs.pop(0) if imgs and desc_len <= 2600 else None
+        # au-delà d'une certaine longueur de texte (selon la surface de la page), la photo
+        # principale passe dans les pages photos pour laisser toute la place au récit
+        hero_max = 2600 * (page_w * page_h) / (210 * 280) * (1.25 if landscape else 1)
+        hero = imgs.pop(0) if imgs and desc_len <= hero_max else None
         pages.append(f"""<section class="page step" data-step="{idx}">
-          {f'<div class="hero" style="height:110mm"><img src="{hero[0].name}"></div>' if hero else ''}
-          <div class="head"><div class="meta"><div class="num">Étape {idx} · {date}</div>
+          {f'<div class="hero"><img src="{hero[0].name}"></div>' if hero else ''}
+          <div class="col"><div class="head"><div class="meta"><div class="num">Étape {idx} · {date}</div>
             <h3>{esc(s.get("display_name") or s.get("name"))}</h3>
             <div class="where">{flag(cc)} {esc(loc.get("name"))}, {esc(COUNTRIES_FR.get(cc, loc.get("detail")))}{temp}</div></div>
             <div class="mini"><img src="{mini.name}"></div></div>
-          <div class="text">{paragraphs(s.get("description"))}</div></section>""")
+          <div class="text">{paragraphs(s.get("description"))}</div></div></section>""")
         for grp in chunk(imgs):
-            pages.append(photo_page(grp))
+            pages.append(photo_page(grp, landscape))
 
     pages.append(f"""<section class="page end"><div><div class="t">Fin du voyage</div>
       <div class="s">{d0} — {d1}</div></div></section>""")
 
-    css = (CSS.replace("__W__", str(page_w)).replace("__H__", str(page_h)).replace("__BODY__", BODY_FONT)
+    # tailles (texte, marges) proportionnelles au petit côté de la page ; 21 cm = référence
+    k = max(0.72, min(1.35, min(page_w, page_h) / 210))
+    kt = max(0.9, min(1.15, k))   # le texte du récit varie moins, pour rester lisible
+    css = re.sub(r"(\d+(?:\.\d+)?)(pt|mm)\b", lambda m: f"{float(m.group(1)) * k:.2f}{m.group(2)}", CSS)
+    css = (css.replace("__W__", str(page_w)).replace("__H__", str(page_h)).replace("__BODY__", BODY_FONT)
            .replace("__TITLE__", TITLE_FONT).replace("__INK__", INK).replace("__MUTED__", MUTED)
-           .replace("__LINE__", LINE).replace("__ACCENT__", ACCENT).replace("__PAPER__", PAPER).replace("__FS__", "9.5"))
-    doc = f"<!doctype html><html lang='fr'><meta charset='utf-8'><style>{css}</style><body>{''.join(pages)}</body></html>"
+           .replace("__LINE__", LINE).replace("__ACCENT__", ACCENT).replace("__PAPER__", PAPER).replace("__FS__", f"{9.5 * kt:.2f}"))
+    doc = f"<!doctype html><html lang='fr'><meta charset='utf-8'><style>{css}</style><body class='{"land wide" if landscape else ("wide" if page_w / page_h >= 0.9 else "")}'>{''.join(pages)}</body></html>"
     (work / "album.html").write_text(doc)
 
     # ---- rendu + ajustement automatique des textes trop longs
@@ -339,31 +383,74 @@ def build(folder, out_pdf, n_steps=None, page_w=210, page_h=280):
         pg = b.new_page()
         pg.goto((work / "album.html").as_uri())
         pg.wait_for_load_state("networkidle")
-        report = pg.evaluate("""() => {
-          const out = [];
-          for (const page of document.querySelectorAll('.step')) {
+        report = pg.evaluate("""([land, k, kt]) => {
+          const MM = 96 / 25.4, out = [];
+          const queue = [...document.querySelectorAll('.step')];
+          while (queue.length) {
+            const page = queue.shift();
             const t = page.querySelector('.text'), h = page.querySelector('.hero');
-            const over = () => t.scrollWidth > t.clientWidth + 2 || t.scrollHeight > t.clientHeight + 2;
-            let hh = 200; if (h) h.style.height = hh + 'mm';
-            while (over() && h && hh > 45) { hh -= 5; h.style.height = hh + 'mm'; }
-            let fs = 9.5;
-            while (over() && fs > 7.5) { fs -= 0.25; t.style.fontSize = fs + 'pt'; }
-            out.push({step: page.dataset.step, hero: h ? hh : 0, fs, overflow: over()});
+            const cols = () => { t.style.columnCount = Math.max(1, Math.round(t.clientWidth / MM / (85 * k))); };
+            const over = () => { cols(); return t.scrollWidth > t.clientWidth + 2 || t.scrollHeight > t.clientHeight + 2
+                                               || page.scrollHeight > page.clientHeight + 2 || page.scrollWidth > page.clientWidth + 2; };
+            let size = land ? 58 : 200;            // % de largeur (paysage) ou mm de hauteur (portrait)
+            const min = land ? 30 : 45 * k, stepv = land ? 3 : 5;
+            const apply = () => { if (!h) return; if (land) h.style.flex = '0 0 ' + size + '%'; else h.style.height = size + 'mm'; };
+            apply();
+            while (h && over() && size > min) { size -= stepv; apply(); }
+            let fs = parseFloat(t.style.fontSize) || 9.5 * kt;
+            while (over() && fs > 8.5 * kt) { fs -= 0.25; t.style.fontSize = fs + 'pt'; }
+            // texte encore trop long : la suite passe sur une page "(suite)"
+            if (over()) {
+              const cont = document.createElement('section');
+              cont.className = 'page step cont'; cont.dataset.step = page.dataset.step.split(' (')[0] + ' (suite)';
+              const head = page.querySelector('.head').cloneNode(true);
+              const num = head.querySelector('.num'); if (!num.textContent.endsWith(' · suite')) num.textContent += ' · suite';
+              const col = document.createElement('div'); col.className = 'col';
+              const t2 = document.createElement('div'); t2.className = 'text'; t2.style.fontSize = fs + 'pt';
+              col.append(head, t2); cont.append(col); page.after(cont);
+              while (over()) {
+                const ps = t.querySelectorAll('p');
+                const last = ps[ps.length - 1];
+                if (ps.length > 1) { t2.prepend(last); continue; }
+                // un seul paragraphe trop long : on le coupe entre deux mots
+                const words = last.textContent.split(' ');
+                const moved = [];
+                while (over() && words.length > 1) { moved.unshift(words.pop()); last.textContent = words.join(' '); }
+                const p2 = document.createElement('p'); p2.textContent = moved.join(' '); t2.prepend(p2);
+                break;
+              }
+              queue.unshift(cont);
+            }
+            out.push({step: page.dataset.step, hero: h ? Math.round(size) + (land ? '%' : 'mm') : '-', fs: +fs.toFixed(2), overflow: over()});
           }
           return out;
-        }""")
+        }""", [landscape, k, kt])
         pg.pdf(path=str(out_pdf), width=f"{page_w}mm", height=f"{page_h}mm", print_background=True)
         b.close()
     return report, work
 
 
 if __name__ == "__main__":
-    ap = argparse.ArgumentParser()
-    ap.add_argument("trip_dir"); ap.add_argument("out_pdf")
+    ap = argparse.ArgumentParser(
+        description="Export Polarsteps -> album PDF importable dans Canva.",
+        epilog="Formats : " + " | ".join(f"{k} = {v[2]}" for k, v in FORMATS.items())
+               + " | ou dimensions libres en mm, ex. 200x250.")
+    ap.add_argument("trip_dir", nargs="?", help="dossier du voyage (contient trip.json)")
+    ap.add_argument("out_pdf", nargs="?", default="album.pdf")
     ap.add_argument("--steps", type=int, default=None, help="ne garder que les N premières étapes (test)")
-    ap.add_argument("--format", default="210x280", help="largeur x hauteur en mm")
+    ap.add_argument("-f", "--format", default="portrait",
+                    help="format de l'album : nom (portrait, paysage, carre, a4...) ou LxH en mm (défaut : portrait)")
+    ap.add_argument("--formats", action="store_true", help="afficher les formats disponibles")
     a = ap.parse_args()
-    w, h = (int(x) for x in a.format.lower().split("x"))
+    if a.formats or not a.trip_dir:
+        print("Formats disponibles (--format) :")
+        for k, (fw, fh, label) in FORMATS.items():
+            print(f"  {k:<12} {label}")
+        print("  LxH          dimensions libres en mm, ex. 200x250")
+        if not a.trip_dir:
+            print("\nUsage : python3 polarsteps_album.py <dossier_du_voyage> [sortie.pdf] [--format carre]")
+        sys.exit(0)
+    w, h = parse_format(a.format)
     rep, work = build(a.trip_dir, a.out_pdf, a.steps, w, h)
     for r in rep:
         print(r)
