@@ -9,7 +9,7 @@ Usage :
 <dossier_du_voyage> = le dossier du voyage dans l'export Polarsteps
 (celui qui contient trip.json, locations.json et un sous-dossier par étape).
 """
-import argparse, datetime as dt, html, json, math, os, re, sys, tempfile, warnings
+import argparse, datetime as dt, html, itertools, json, math, os, re, shutil, sys, tempfile, warnings
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -23,6 +23,7 @@ INK = "#1F2A37"
 MUTED = "#6B7280"
 LINE = "#E5E7EB"
 PAPER = "#FFFFFF"
+PAGE_COST = 1.2         # plus haut = plus de photos par page (moins de pages), plus bas = photos plus grandes
 TITLE_FONT = "Lora"     # existe dans Canva
 BODY_FONT = "Inter"     # existe dans Canva
 
@@ -121,11 +122,20 @@ def load_trip(folder: Path):
     return trip, steps, route
 
 
-def prep_image(src: Path, out_dir: Path, max_px=2000):
-    out = out_dir / (src.stem.split("_")[0] + ".jpg")
-    im = ImageOps.exif_transpose(Image.open(src)).convert("RGB")
-    im.thumbnail((max_px, max_px))
-    im.save(out, "JPEG", quality=85, optimize=True)
+def prep_image(src: Path, out_dir: Path):
+    """Qualité maximale : le fichier JPEG d'origine est intégré tel quel dans le PDF
+    (aucun redimensionnement, aucune recompression). Seules les photos qui doivent être
+    tournées (orientation EXIF) ou qui ne sont pas en JPEG sont converties, en PNG sans perte."""
+    key = src.stem.split("_")[0].split(".")[0]
+    im = Image.open(src)
+    orient = im.getexif().get(274) or 1
+    if im.format == "JPEG" and orient == 1:
+        out = out_dir / (key + ".jpg")
+        shutil.copyfile(src, out)
+        return out, im.size
+    im = ImageOps.exif_transpose(im)
+    out = out_dir / (key + ".png")
+    im.save(out, "PNG")
     return out, im.size
 
 
@@ -183,30 +193,63 @@ def draw_map(route, steps, out, highlight=None, size=(7, 8.5), mini=False, visit
 
 
 # ---------------------------------------------------------------- mise en page
-def photo_page(imgs, landscape_page=False):
-    """imgs: liste de (chemin, (w,h)). Renvoie le HTML d'une page de photos (1 à 4)."""
+def justified(ratios, W, H, gap):
+    """Place des photos entières (jamais recadrées) dans une zone W x H (mm), en rangées.
+    Chaque photo garde exactement ses proportions. Renvoie (couverture, [(x, y, w, h)])."""
+    n, best = len(ratios), None
+    for cuts in itertools.product([0, 1], repeat=n - 1):       # toutes les façons de couper en rangées
+        rows, cur = [], [0]
+        for i, c in enumerate(cuts, start=1):
+            if c:
+                rows.append(cur); cur = [i]
+            else:
+                cur.append(i)
+        rows.append(cur)
+        hs = [(W - gap * (len(r) - 1)) / sum(ratios[i] for i in r) for r in rows]
+        avail = H - gap * (len(rows) - 1)
+        sc = min(1.0, avail / sum(hs))                           # on réduit si ça dépasse en hauteur
+        hs = [h * sc for h in hs]
+        area = sum(h * h * ratios[i] for r, h in zip(rows, hs) for i in r)
+        if best is None or area > best[0]:
+            best = (area, rows, hs)
+    area, rows, hs = best
+    total_h = sum(hs) + gap * (len(rows) - 1)
+    y, boxes = (H - total_h) / 2, [None] * n
+    for r, h in zip(rows, hs):
+        row_w = sum(h * ratios[i] for i in r) + gap * (len(r) - 1)
+        x = (W - row_w) / 2
+        for i in r:
+            boxes[i] = (x, y, h * ratios[i], h)
+            x += h * ratios[i] + gap
+        y += h + gap
+    return area / (W * H), boxes
+
+
+def photo_page(imgs, page_w, page_h, k):
+    """Page de 1 à 4 photos entières, chacune dans un cadre à ses proportions exactes."""
+    m, gap = 10 * k, 4 * k
+    _, boxes = justified([w / h for _, (w, h) in imgs], page_w - 2 * m, page_h - 2 * m, gap)
+    cells = "".join(
+        f'<img class="ph" src="{p.name}" style="left:{m + x:.2f}mm;top:{m + y:.2f}mm;width:{w:.2f}mm;height:{h:.2f}mm">'
+        for (p, _), (x, y, w, h) in zip(imgs, boxes))
+    return f'<section class="page photos">{cells}</section>'
+
+
+def chunk(imgs, page_w, page_h, k):
+    """Répartit les photos en pages de 1 à 4 en choisissant les regroupements qui
+    remplissent le mieux les pages (programmation dynamique sur la couverture)."""
+    m, gap = 10 * k, 4 * k
+    W, H = page_w - 2 * m, page_h - 2 * m
     n = len(imgs)
-    cells = [f'<div class="ph"><img src="{p.name}"></div>' for p, _ in imgs]
-    if n == 1:
-        cls = "g1"
-    elif n == 2:
-        land = all(w >= h for _, (w, h) in imgs)
-        cls = "g2v" if land and not landscape_page else "g2h"
-    elif n == 3:
-        cls = "g3l" if landscape_page else "g3"
-    else:
-        cls = "g4"
-    return f'<section class="page photos {cls}">{"".join(cells)}</section>'
-
-
-def chunk(lst):
-    """Répartit les photos en pages de 1 à 4, en évitant une photo seule à la fin."""
-    out, i = [], 0
-    while i < len(lst):
-        rest = len(lst) - i
-        k = 4 if rest > 5 or rest == 4 else (3 if rest == 5 or rest == 3 else rest)
-        out.append(lst[i:i + k]); i += k
-    return out
+    best = [(0.0, [])] + [None] * n          # best[i] = (score, découpage) pour les i premières photos
+    for i in range(1, n + 1):
+        for size in range(1, min(4, i) + 1):
+            grp = imgs[i - size:i]
+            cov, _ = justified([w / h for _, (w, h) in grp], W, H, gap)
+            score = best[i - size][0] + cov - PAGE_COST   # coût par page : favorise le regroupement
+            if best[i] is None or score > best[i][0]:
+                best[i] = (score, best[i - size][1] + [grp])
+    return best[n][1] if n else []
 
 
 CSS = """
@@ -214,15 +257,18 @@ CSS = """
 * { box-sizing: border-box; margin: 0; padding: 0 }
 body { font-family: '__BODY__', sans-serif; color: __INK__; background: __PAPER__ }
 .page { width: __W__mm; height: __H__mm; position: relative; overflow: hidden; page-break-after: always; background: __PAPER__ }
-img { display: block; width: 100%; height: 100%; object-fit: cover }
+img { display: block; width: 100%; height: 100%; object-fit: contain }
 
 /* couverture */
-.cover img { position: absolute; inset: 0 }
-.cover .band { position: absolute; left: 0; right: 0; bottom: 0; padding: 16mm 16mm 18mm;
-  background: linear-gradient(to top, rgba(0,0,0,.72), rgba(0,0,0,0)); color: #fff }
+.cover { display: flex; flex-direction: column; padding: 14mm; gap: 10mm }
+.land .cover { flex-direction: row; align-items: center }
+.cover .cphoto { flex: 1 1 auto; min-height: 0; min-width: 0; display: flex; align-items: center; justify-content: center }
+.cover .cphoto img { width: auto; height: auto; max-width: 100%; max-height: 100% }
+.cover .band { flex: 0 0 auto; color: __INK__ }
+.land .cover .band { flex: 0 0 38% }
 .cover h1 { font-family: '__TITLE__', serif; font-size: 40pt; line-height: 1.05; font-weight: 700 }
-.cover .sub { font-size: 13pt; margin-top: 4mm; opacity: .95 }
-.cover .dates { font-size: 10pt; letter-spacing: .18em; text-transform: uppercase; margin-top: 6mm; opacity: .9 }
+.cover .sub { font-size: 13pt; margin-top: 4mm; color: __MUTED__ }
+.cover .dates { font-size: 10pt; letter-spacing: .18em; text-transform: uppercase; margin-top: 6mm; color: __ACCENT__ }
 
 /* stats */
 .stats { padding: 22mm 18mm }
@@ -243,10 +289,10 @@ img { display: block; width: 100%; height: 100%; object-fit: cover }
 
 /* étape */
 .step { padding: 14mm 14mm 12mm; display: flex; flex-direction: column }
-.step .hero { flex: 0 0 auto; border-radius: 1.5mm; overflow: hidden; margin-bottom: 7mm }
+.step .hero { flex: 0 0 auto; align-self: center; margin-bottom: 7mm }
 .step .col { flex: 1 1 auto; display: flex; flex-direction: column; min-height: 0; min-width: 0 }
 .land .step { flex-direction: row; padding: 12mm }
-.land .step .hero { height: auto !important; margin: 0 9mm 0 0 }
+.land .step .hero { margin: 0 9mm 0 0 }
 .step .head { display: flex; gap: 6mm; align-items: flex-start; padding-bottom: 5mm; border-bottom: 1px solid __LINE__; margin-bottom: 6mm }
 .step .head .meta { flex: 1 }
 .step .num { font-size: 8.5pt; letter-spacing: .2em; text-transform: uppercase; color: __ACCENT__; font-weight: 600 }
@@ -257,14 +303,7 @@ img { display: block; width: 100%; height: 100%; object-fit: cover }
 .step .text p { margin-bottom: 2.4mm; text-align: left; hyphens: auto }
 
 /* pages photo */
-.photos { padding: 10mm; display: grid; gap: 4mm }
-.photos .ph { overflow: hidden; border-radius: 1.5mm }
-.g1 { grid-template: 1fr / 1fr }
-.g2v { grid-template: 1fr 1fr / 1fr }
-.g2h { grid-template: 1fr / 1fr 1fr }
-.g3 { grid-template: 1.4fr 1fr / 1fr 1fr } .g3 .ph:first-child { grid-column: 1 / 3 }
-.g4 { grid-template: 1fr 1fr / 1fr 1fr }
-.g3l { grid-template: 1fr 1fr / 1.5fr 1fr } .g3l .ph:first-child { grid-row: 1 / 3 }
+.photos .ph { position: absolute }
 .wide .grid { grid-template-columns: 1fr 1fr 1fr; margin-top: 10mm }
 .wide .stat { padding: 7mm 0 }
 .wide .stats { padding: 16mm 18mm }
@@ -283,6 +322,9 @@ def build(folder, out_pdf, n_steps=None, page_w=210, page_h=280):
     all_steps = steps
     work = Path(tempfile.mkdtemp(prefix="album_"))
     landscape = page_w / page_h > 1.15
+    # tailles (texte, marges) proportionnelles au petit côté de la page ; 21 cm = référence
+    k = max(0.72, min(1.35, min(page_w, page_h) / 210))
+    kt = max(0.9, min(1.15, k))   # le texte du récit varie moins, pour rester lisible
 
     # ---- photos
     for s in all_steps:
@@ -305,7 +347,8 @@ def build(folder, out_pdf, n_steps=None, page_w=210, page_h=280):
             if cover_key and p.stem == cover_key or cuuid and p.stem == cuuid:
                 cover = p
     if cover is None:
-        cands = [(p, sz) for s in all_steps for p, sz in s["_imgs"] if sz[1] >= sz[0]] or \
+        # page paysage : photo à côté du titre -> photo portrait ; sinon photo paysage au-dessus
+        cands = [(p, sz) for s in all_steps for p, sz in s["_imgs"] if (sz[1] >= sz[0]) == landscape] or \
                 [(p, sz) for s in all_steps for p, sz in s["_imgs"]]
         cover = cands[0][0] if cands else None
 
@@ -317,7 +360,7 @@ def build(folder, out_pdf, n_steps=None, page_w=210, page_h=280):
     title = trip.get("name", "Mon voyage")
     pages = []
 
-    pages.append(f"""<section class="page cover">{f'<img src="{cover.name}">' if cover else ''}
+    pages.append(f"""<section class="page cover">{f'<div class="cphoto"><img src="{cover.name}"></div>' if cover else ''}
       <div class="band"><h1>{esc(title)}</h1>
       {f'<div class="sub">{esc(trip.get("summary"))}</div>' if trip.get("summary") else ''}
       <div class="dates">{d0} — {d1}</div></div></section>""")
@@ -354,23 +397,25 @@ def build(folder, out_pdf, n_steps=None, page_w=210, page_h=280):
         # au-delà d'une certaine longueur de texte (selon la surface de la page), la photo
         # principale passe dans les pages photos pour laisser toute la place au récit
         hero_max = 2600 * (page_w * page_h) / (210 * 280) * (1.25 if landscape else 1)
-        hero = imgs.pop(0) if imgs and desc_len <= hero_max else None
+        hero = None
+        if imgs and desc_len <= hero_max:
+            # photo principale : de préférence en paysage sur une page portrait, et inversement
+            pref = [i for i, (_, (w, h)) in enumerate(imgs) if (h >= w) == landscape]
+            hero = imgs.pop(pref[0] if pref else 0)
         pages.append(f"""<section class="page step" data-step="{idx}">
-          {f'<div class="hero"><img src="{hero[0].name}"></div>' if hero else ''}
+          {f'<div class="hero" data-r="{hero[1][0] / hero[1][1]:.5f}"><img src="{hero[0].name}"></div>' if hero else ''}
           <div class="col"><div class="head"><div class="meta"><div class="num">Étape {idx} · {date}</div>
             <h3>{esc(s.get("display_name") or s.get("name"))}</h3>
             <div class="where">{flag(cc)} {esc(loc.get("name"))}, {esc(COUNTRIES_FR.get(cc, loc.get("detail")))}{temp}</div></div>
             <div class="mini"><img src="{mini.name}"></div></div>
           <div class="text">{paragraphs(s.get("description"))}</div></div></section>""")
-        for grp in chunk(imgs):
-            pages.append(photo_page(grp, landscape))
+        for grp in chunk(imgs, page_w, page_h, k):
+            pages.append(photo_page(grp, page_w, page_h, k))
 
     pages.append(f"""<section class="page end"><div><div class="t">Fin du voyage</div>
       <div class="s">{d0} — {d1}</div></div></section>""")
 
     # tailles (texte, marges) proportionnelles au petit côté de la page ; 21 cm = référence
-    k = max(0.72, min(1.35, min(page_w, page_h) / 210))
-    kt = max(0.9, min(1.15, k))   # le texte du récit varie moins, pour rester lisible
     css = re.sub(r"(\d+(?:\.\d+)?)(pt|mm)\b", lambda m: f"{float(m.group(1)) * k:.2f}{m.group(2)}", CSS)
     css = (css.replace("__W__", str(page_w)).replace("__H__", str(page_h)).replace("__BODY__", BODY_FONT)
            .replace("__TITLE__", TITLE_FONT).replace("__INK__", INK).replace("__MUTED__", MUTED)
@@ -396,7 +441,21 @@ def build(folder, out_pdf, n_steps=None, page_w=210, page_h=280):
                                                || page.scrollHeight > page.clientHeight + 2 || page.scrollWidth > page.clientWidth + 2; };
             let size = land ? 58 : 200;            // % de largeur (paysage) ou mm de hauteur (portrait)
             const min = land ? 30 : 45 * k, stepv = land ? 3 : 5;
-            const apply = () => { if (!h) return; if (land) h.style.flex = '0 0 ' + size + '%'; else h.style.height = size + 'mm'; };
+            // la photo principale garde ses proportions : on fixe la place maximale (hauteur en
+            // portrait, % de largeur en paysage) et le cadre prend la forme exacte de la photo
+            const r = h ? parseFloat(h.dataset.r) : 1;
+            const apply = () => {
+              if (!h) return;
+              let w, hh;
+              if (land) {
+                const maxW = page.clientWidth * size / 100, maxH = page.querySelector('.col').clientHeight || page.clientHeight;
+                w = Math.min(maxW, maxH * r); hh = w / r;
+              } else {
+                const maxW = page.querySelector('.col').clientWidth, maxH = size * MM;
+                w = Math.min(maxW, maxH * r); hh = w / r;
+              }
+              h.style.width = w + 'px'; h.style.height = hh + 'px'; h.style.flex = '0 0 auto';
+            };
             apply();
             while (h && over() && size > min) { size -= stepv; apply(); }
             let fs = parseFloat(t.style.fontSize) || 9.5 * kt;

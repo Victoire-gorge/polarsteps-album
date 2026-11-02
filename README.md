@@ -7,7 +7,7 @@ Transforme un export Polarsteps en **album photo PDF**, dans l'esprit des livres
 - une couverture photo avec le titre du voyage, le résumé et les dates ;
 - une page « Le voyage en chiffres » (jours, kilomètres, pays, étapes, photos) ;
 - une carte de l'itinéraire complet ;
-- pour chaque étape : une grande photo, le titre, la date, le lieu, le drapeau, la météo, une mini-carte qui situe l'étape, le texte sur deux colonnes, puis des pages de photos (1 à 4 par page) ;
+- pour chaque étape : une grande photo, le titre, la date, le lieu, le drapeau, la météo, une mini-carte qui situe l'étape, le récit, puis des pages de photos (1 à 4 par page) ;
 - une page de fin.
 
 Les textes longs sont ajustés automatiquement (photo principale réduite, police légèrement plus petite, puis page « suite » si besoin).
@@ -70,13 +70,19 @@ Sur l'accueil de Canva : **Importer** → choisir le PDF (ou le glisser-déposer
 Canva le convertit en design modifiable : chaque texte, photo et carte devient un élément séparé.
 Limites de l'import PDF Canva : 300 Mo, 500 pages, environ 1 400 éléments.
 
+## Photos : entières et en qualité d'origine
+
+- **Aucune photo n'est recadrée** : chaque cadre a exactement les proportions de sa photo. Les photos d'une page sont disposées en rangées, et le regroupement (1 à 4 photos par page) est choisi pour remplir au mieux les pages. Dans Canva, c'est ensuite à vous de redimensionner ou recadrer si vous le souhaitez.
+- **Aucune perte de qualité** : les fichiers JPEG d'origine sont intégrés tels quels dans le PDF (ni redimensionnés, ni recompressés). Seules les photos à faire pivoter ou qui ne sont pas en JPEG sont converties, en PNG sans perte.
+- `PAGE_COST` (en haut du script) règle la densité : plus haut = plus de photos par page, plus bas = photos plus grandes et plus de pages.
+
 ## Personnalisation
 
 En haut de `polarsteps_album.py` : couleurs (`ACCENT`, `INK`…), polices (`TITLE_FONT`, `BODY_FONT`) et noms de pays en français (`COUNTRIES_FR`).
 
 ## Limites connues
 
-- Les photos de l'export Polarsteps sont réduites (~1 300 à 1 700 px) : très bien à l'écran ou en demi-page, un peu juste en pleine page à l'impression. Remplacer les photos importantes par les originales dans Canva.
+- Les photos fournies par l'export Polarsteps sont déjà réduites par Polarsteps (~1 300 à 1 700 px) : le script conserve cette qualité, mais ne peut pas faire mieux. Pour une impression en grand, remplacer les photos importantes par les originales (téléphone) dans Canva.
 - L'export n'indique pas l'ordre des photos dans une étape : elles sont classées par nom de fichier.
 - Les vidéos sont ignorées.
 - Les étapes sans texte ni photo restent visibles sur la carte et ont leur propre page.
