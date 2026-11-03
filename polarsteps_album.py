@@ -9,7 +9,7 @@ Usage :
 <dossier_du_voyage> = le dossier du voyage dans l'export Polarsteps
 (celui qui contient trip.json, locations.json et un sous-dossier par étape).
 """
-import argparse, datetime as dt, html, itertools, json, math, os, re, shutil, sys, tempfile, warnings
+import argparse, datetime as dt, functools, html, itertools, json, math, os, re, shutil, sys, tempfile, warnings
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -140,55 +140,254 @@ def prep_image(src: Path, out_dir: Path):
 
 
 # ---------------------------------------------------------------- cartes
+NE_URL = ("https://raw.githubusercontent.com/nvkelso/natural-earth-vector/master/geojson/"
+          "ne_50m_admin_0_countries.geojson")
+MAP_SEA, MAP_LAND, MAP_VISITED, MAP_BORDER = "#D6E6EE", "#F3F0E8", "#F8DDD2", "#CFC8BA"
+
+
+@functools.lru_cache(maxsize=1)
 def _world():
+    """Fond de carte Natural Earth 1:50M (téléchargé une fois, puis mis en cache).
+    Sans connexion : repli sur le fond simplifié fourni avec geopandas."""
     import geopandas as gpd
-    return gpd.read_file(gpd.datasets.get_path("naturalearth_lowres"))
+    cache = Path.home() / ".cache" / "polarsteps-album" / "ne_50m_admin_0_countries.geojson"
+    if not cache.exists():
+        try:
+            import urllib.request
+            cache.parent.mkdir(parents=True, exist_ok=True)
+            with urllib.request.urlopen(NE_URL, timeout=60) as r:
+                cache.write_bytes(r.read())
+        except Exception as e:
+            print("Fond de carte détaillé indisponible, fond simplifié utilisé :", e, file=sys.stderr)
+            w = gpd.read_file(gpd.datasets.get_path("naturalearth_lowres"))
+            w["iso2"], w["name_fr"] = None, None
+            return w
+    w = gpd.read_file(cache)
+    w["iso2"] = w["ISO_A2_EH"].where(w["ISO_A2_EH"] != "-99", w["ISO_A2"])
+    w["name_fr"] = w.get("NAME_FR", w["NAME"])
+    return w
+
+
+def _km(a, b):
+    """Distance en km entre deux points (lon, lat)."""
+    lon1, lat1, lon2, lat2 = map(math.radians, (*a, *b))
+    h = math.sin((lat2 - lat1) / 2) ** 2 + math.cos(lat1) * math.cos(lat2) * math.sin((lon2 - lon1) / 2) ** 2
+    return 6371 * 2 * math.asin(math.sqrt(min(1, h)))
+
+
+def _smooth(pts, tol, iterations=3):
+    """Simplifie (Douglas-Peucker) puis arrondit (Chaikin) un tracé GPS."""
+    from shapely.geometry import LineString
+    if len(pts) > 2:
+        pts = list(LineString(pts).simplify(tol, preserve_topology=False).coords)
+    for _ in range(iterations):
+        if len(pts) < 3:
+            break
+        out = [pts[0]]
+        for (x0, y0), (x1, y1) in zip(pts[:-1], pts[1:]):
+            out += [(0.75 * x0 + 0.25 * x1, 0.75 * y0 + 0.25 * y1), (0.25 * x0 + 0.75 * x1, 0.25 * y0 + 0.75 * y1)]
+        out.append(pts[-1])
+        pts = out
+    return pts
+
+
+def _arc(a, b, bend=0.15, n=40):
+    """Arc légèrement courbé entre deux points (portion du trajet non enregistrée)."""
+    (x0, y0), (x1, y1) = a, b
+    mx, my = (x0 + x1) / 2, (y0 + y1) / 2
+    cx, cy = mx - (y1 - y0) * bend, my + (x1 - x0) * bend
+    return [((1 - t) ** 2 * x0 + 2 * (1 - t) * t * cx + t ** 2 * x1,
+             (1 - t) ** 2 * y0 + 2 * (1 - t) * t * cy + t ** 2 * y1) for t in (i / n for i in range(n + 1))]
+
+
+def _clusters(steps, radius_km):
+    """Regroupe les étapes proches (même ville) pour n'afficher qu'un repère et un nom."""
+    groups = []
+    for i, s in enumerate(steps):
+        p = (s["location"]["lon"], s["location"]["lat"])
+        for g in groups:
+            if _km(p, g["p"]) < radius_km:
+                g["idx"].append(i); break
+        else:
+            groups.append({"p": p, "idx": [i], "name": s["location"].get("name") or ""})
+    return groups
 
 
 def draw_map(route, steps, out, highlight=None, size=(7, 8.5), mini=False, visited=()):
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
-    pts = route or [(s["location"]["lon"], s["location"]["lat"]) for s in steps]
-    lons = [p[0] for p in pts] + [s["location"]["lon"] for s in steps]
-    lats = [p[1] for p in pts] + [s["location"]["lat"] for s in steps]
-    x0, x1, y0, y1 = min(lons), max(lons), min(lats), max(lats)
+    import matplotlib.patheffects as pe
+    from shapely.affinity import scale as sscale
+    from shapely.geometry import box
+
+    stops = [(s["location"]["lon"], s["location"]["lat"]) for s in steps]
+    pts = route or stops
+    lons = [p[0] for p in pts] + [p[0] for p in stops]
+    lats = [p[1] for p in pts] + [p[1] for p in stops]
+    lat0 = (min(lats) + max(lats)) / 2
+    kx = math.cos(math.radians(lat0))           # projection équirectangulaire : distances justes à l'œil
+    P = lambda p: (p[0] * kx, p[1])
+
     # cadrage au ratio de l'image
-    pad = 0.12 * max(x1 - x0, y1 - y0, 1)
+    xs_all, ys_all = [l * kx for l in lons], lats
+    x0, x1, y0, y1 = min(xs_all), max(xs_all), min(ys_all), max(ys_all)
+    pad = (0.10 if not mini else 0.14) * max(x1 - x0, y1 - y0, 0.5)
     x0, x1, y0, y1 = x0 - pad, x1 + pad, y0 - pad, y1 + pad
-    cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
-    ratio = size[0] / size[1]
+    cx, cy, ratio = (x0 + x1) / 2, (y0 + y1) / 2, size[0] / size[1]
     w, h = x1 - x0, y1 - y0
     if w / h > ratio:
         h = w / ratio
     else:
         w = h * ratio
     x0, x1, y0, y1 = cx - w / 2, cx + w / 2, cy - h / 2, cy + h / 2
+    span = max(w, h)
 
     fig = plt.figure(figsize=size, dpi=300 if not mini else 250)
     ax = fig.add_axes([0, 0, 1, 1])
-    ax.set_facecolor("#DCEBF2")
-    world = _world()
-    # pays traversés : nom anglais fourni par Polarsteps (location.detail)
-    names = {s["location"].get("detail") for s in steps}
-    world["vis"] = world["name"].isin(names)
-    world[~world["vis"]].plot(ax=ax, color="#F4F1EA", edgecolor="#C9C3B6", linewidth=0.5 if not mini else 0.6)
-    world[world["vis"]].plot(ax=ax, color="#FBE3D9", edgecolor="#C9C3B6", linewidth=0.5 if not mini else 0.6)
-    xs, ys = zip(*pts)
-    ax.plot(xs, ys, color=ACCENT, linewidth=1.6 if not mini else 2.2, solid_capstyle="round", alpha=0.95)
-    for i, s in enumerate(steps):
-        lx, ly = s["location"]["lon"], s["location"]["lat"]
-        if mini:
-            if s is highlight:
-                continue
-            ax.plot(lx, ly, "o", ms=3, color="white", mec=ACCENT, mew=1)
+    ax.set_facecolor(MAP_SEA)
+    world = _world().copy()
+    world["geometry"] = world.geometry.apply(lambda g: sscale(g, xfact=kx, yfact=1, origin=(0, 0)))
+    view = box(x0 - span, y0 - span, x1 + span, y1 + span)
+    world = world[world.intersects(view)]
+    vis = world["iso2"].isin(visited) if world["iso2"].notna().any() else \
+        world["name"].isin({s["location"].get("detail") for s in steps})
+    lw = 0.45 if not mini else 0.5
+    world[~vis].plot(ax=ax, color=MAP_LAND, edgecolor=MAP_BORDER, linewidth=lw)
+    world[vis].plot(ax=ax, color=MAP_VISITED, edgecolor=MAP_BORDER, linewidth=lw)
+
+    # tracé : segments enregistrés lissés ; trous (train de nuit, avion...) en pointillés courbes
+    jump_km = max(60, 0.08 * span * 111)
+    segs, cur = [], [pts[0]]
+    for a, b in zip(pts[:-1], pts[1:]):
+        if _km(a, b) > jump_km:
+            segs.append(("trace", cur)); segs.append(("saut", [a, b])); cur = [b]
         else:
-            ax.plot(lx, ly, "o", ms=5, color="white", mec=ACCENT, mew=1.4, zorder=5)
-    if highlight is not None:
-        lx, ly = highlight["location"]["lon"], highlight["location"]["lat"]
-        ax.plot(lx, ly, "o", ms=11, color=ACCENT, mec="white", mew=2.2, zorder=6)
+            cur.append(b)
+    segs.append(("trace", cur))
+    route_w = 1.8 if not mini else 1.5
+    drawn = []                                         # tracé dessiné (pour que les noms de pays l'évitent)
+    halo = [pe.Stroke(linewidth=route_w + (2.2 if not mini else 1.6), foreground="white", alpha=0.85), pe.Normal()]
+    for kind, seg in segs:
+        seg = [P(p) for p in seg]
+        if kind == "trace":
+            if len(seg) < 2:
+                continue
+            seg = _smooth(seg, tol=span * 0.0015)
+            drawn.append(seg)
+            xs, ys = zip(*seg)
+            ax.plot(xs, ys, color=ACCENT, linewidth=route_w, solid_capstyle="round", solid_joinstyle="round",
+                    path_effects=halo, zorder=3)
+        else:
+            seg = _arc(*seg); drawn.append(seg)
+            xs, ys = zip(*seg)
+            ax.plot(xs, ys, color=ACCENT, linewidth=route_w * 0.8, linestyle=(0, (2, 2)), dash_capstyle="round",
+                    alpha=0.9, zorder=3)
+
+    # étapes
+    if mini:
+        for p in stops:
+            ax.plot(*P(p), "o", ms=3.2, color="white", mec=ACCENT, mew=1.1, zorder=4)
+        if highlight is not None:
+            hp = P((highlight["location"]["lon"], highlight["location"]["lat"]))
+            ax.plot(*hp, "o", ms=16, color=ACCENT, alpha=0.25, mew=0, zorder=5)
+            ax.plot(*hp, "o", ms=10, color=ACCENT, mec="white", mew=2.2, zorder=6)
+    else:
+        groups = _clusters(steps, radius_km=max(8, 0.025 * span * 111))
+        shadow = [pe.SimplePatchShadow(offset=(0.6, -0.6), alpha=0.25), pe.Normal()]
+        placed = []                                   # boîtes des étiquettes déjà placées (coord. pixels)
+        ax.set_xlim(x0, x1); ax.set_ylim(y0, y1)
+        fig.canvas.draw()
+        renderer = fig.canvas.get_renderer()
+        from matplotlib.transforms import Bbox
+        obstacles = []                                # repères des étapes : les étiquettes les évitent
+        for g in groups:
+            px, py = ax.transData.transform(P(g["p"]))
+            r = (9 + 1.5 * min(len(g["idx"]) - 1, 4)) / 2 * fig.dpi / 72 + 2
+            obstacles.append(Bbox([[px - r, py - r], [px + r, py + r]]))
+        for g in groups:
+            gx, gy = P(g["p"])
+            first, last = 0 in g["idx"], len(steps) - 1 in g["idx"]
+            ms = 9 + 1.5 * min(len(g["idx"]) - 1, 4)
+            face = INK if (first or last) else "white"
+            if first or last:
+                ms = max(ms, 11)
+            ax.plot(gx, gy, "o", ms=ms, color=face, mec=ACCENT if not (first or last) else "white",
+                    mew=2.2, zorder=6, path_effects=shadow)
+            label = g["name"]
+            if first and last:
+                label += "  ·  départ & arrivée"
+            elif first:
+                label += "  ·  départ"
+            elif last:
+                label += "  ·  arrivée"
+            if len(g["idx"]) > 1:
+                label += f"  ({len(g['idx'])})"
+            # placement : on essaie plusieurs positions autour du repère, sans chevauchement
+            best = None
+            cands = []
+            for d in (9, 16, 24):
+                e = d * 0.8
+                cands += [(d, 0, "left", "center"), (-d, 0, "right", "center"), (0, d, "center", "bottom"),
+                          (0, -d, "center", "top"), (e, e, "left", "bottom"), (-e, e, "right", "bottom"),
+                          (e, -e, "left", "top"), (-e, -e, "right", "top")]
+            for dx, dy, ha, va in cands:
+                t = ax.annotate(label, (gx, gy), xytext=(dx, dy), textcoords="offset points", ha=ha, va=va,
+                                fontsize=7.5, color=INK, family=BODY_FONT, fontweight="semibold", zorder=7,
+                                path_effects=[pe.withStroke(linewidth=2.8, foreground="white")])
+                bb = t.get_window_extent(renderer).expanded(1.08, 1.15)
+                inside = fig.bbox.contains(bb.x0, bb.y0) and fig.bbox.contains(bb.x1, bb.y1)
+                own = obstacles[groups.index(g)]
+                overlap = sum(bb.overlaps(o) for o in placed) + sum(bb.overlaps(o) for o in obstacles if o is not own)
+                score = overlap * 10 + (0 if inside else 100) + abs(dx) / 30   # préfère les étiquettes proches
+                if best is None or score < best[0]:
+                    if best:
+                        best[1].remove()
+                    best = (score, t, bb)
+                else:
+                    t.remove()
+                if overlap == 0 and inside and abs(dx) < 10 and abs(dy) < 10:
+                    break
+            placed.append(best[2])
+
+    # noms des pays traversés, discrets, sans recouvrir les étiquettes des étapes
+    if not mini:
+        from shapely.geometry import Point, MultiLineString
+        vbox = box(x0, y0, x1, y1)
+        lines = MultiLineString([d for d in drawn if len(d) > 1])
+        inv = ax.transData.inverted()
+        pstops = [Point(P(p)) for p in stops]
+        for _, c in world[vis].iterrows():
+            part = c.geometry.intersection(vbox)
+            if part.is_empty:
+                continue
+            parts = list(part.geoms) if part.geom_type == "MultiPolygon" else [part]
+            part = max(parts, key=lambda g: (sum(g.contains(q) for q in pstops), g.area))
+            if part.area < 0.004 * vbox.area:
+                continue
+            rp = part.representative_point()
+            name = COUNTRIES_FR.get(c["iso2"]) or c.get("name_fr") or c["name"]
+            best = None
+            grid = sorted(((fx, fy) for fx in [i * 0.03 for i in range(-8, 9)] for fy in [i * 0.03 for i in range(-8, 9)]),
+                          key=lambda f: f[0] ** 2 + f[1] ** 2)
+            for fs, fx, fy in [(f, x, y) for f in (9, 7.5, 6.5) for x, y in grid]:   # police réduite si pays étroit
+                if best is not None:
+                    break
+                q = (rp.x + fx * span, rp.y + fy * span)
+                if not part.contains(Point(q)):
+                    continue
+                t = ax.text(*q, name.upper(), ha="center", va="center", fontsize=fs, color="#B48474",
+                            fontweight="bold", alpha=0.6, family=BODY_FONT, zorder=2)
+                bb = t.get_window_extent(renderer).expanded(1.05, 1.2)
+                (bx0, by0), (bx1, by1) = inv.transform([[bb.x0, bb.y0], [bb.x1, bb.y1]])
+                lbox = box(bx0, by0, bx1, by1)
+                if part.contains(lbox) and not lbox.intersects(lines) and \
+                        not any(bb.overlaps(o) for o in placed + obstacles):
+                    best = t; placed.append(bb); continue
+                t.remove()
+
     ax.set_xlim(x0, x1); ax.set_ylim(y0, y1); ax.axis("off")
-    fig.savefig(out, dpi=fig.dpi, facecolor="#DCEBF2")
+    fig.savefig(out, dpi=fig.dpi, facecolor=MAP_SEA)
     plt.close(fig)
 
 

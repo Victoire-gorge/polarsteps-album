@@ -6,7 +6,7 @@ Transforme un export Polarsteps en **album photo PDF**, dans l'esprit des livres
 
 - une couverture photo avec le titre du voyage, le résumé et les dates ;
 - une page « Le voyage en chiffres » (jours, kilomètres, pays, étapes, photos) ;
-- une carte de l'itinéraire complet ;
+- une carte de l'itinéraire complet : tracé GPS lissé, portions non enregistrées (train de nuit, avion…) en pointillés, étapes mises en valeur avec le nom des villes (nombre de passages entre parenthèses), départ et arrivée en foncé, pays traversés colorés ;
 - pour chaque étape : le titre, la date, le lieu, le drapeau, la météo, une mini-carte qui situe l'étape et le récit, **avec le plus possible de ses photos sur la même page** (jusqu'à 4) ; les photos restantes suivent immédiatement, sur des pages de 1 à 4 photos. Les photos d'une étape ne sont jamais placées avant son texte ;
 - une page de fin.
 
@@ -25,6 +25,8 @@ Dans l'archive, chaque voyage est un dossier `trip/<nom-du-voyage>_<id>/` qui co
 pip install -r requirements.txt
 playwright install chromium
 ```
+
+Le fond de carte détaillé (Natural Earth 1:50M, ~3 Mo) est téléchargé au premier lancement puis gardé en cache dans `~/.cache/polarsteps-album/` ; sans connexion, un fond simplifié est utilisé.
 
 Pour un rendu identique dans Canva, installer les polices **Inter** et **Lora** (gratuites sur Google Fonts), qui existent aussi dans Canva.
 
