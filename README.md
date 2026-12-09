@@ -65,6 +65,13 @@ python3 polarsteps_album.py chemin/vers/trip/mon-voyage_123456 album.pdf --forma
 
 # lister les formats disponibles
 python3 polarsteps_album.py --formats
+
+# tout corriger avant la mise en page : césures recollées, espaces normalisées,
+# orthographe et grammaire corrigées (rapport « album - relecture.html » à côté du PDF)
+python3 polarsteps_album.py chemin/vers/trip/mon-voyage_123456 album.pdf --recoller-cesures --normaliser-espaces --corriger
+
+# idem, sans Java installé (le texte est envoyé à LanguageTool en ligne)
+python3 polarsteps_album.py chemin/vers/trip/mon-voyage_123456 album.pdf --recoller-cesures --normaliser-espaces --corriger --api-publique
 ```
 
 ### Formats
