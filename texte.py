@@ -119,7 +119,7 @@ def verifier(texte, tool, ignores=frozenset(), corriger=False):
 
 
 def rapport_html(sections, chemin):
-    """sections = [(titre d'étape, [remarques], [césures])] -> page HTML lisible."""
+    """sections = [(titre d'étape, [remarques], [césures], nb d'espaces corrigées)] -> page HTML lisible."""
     e = html.escape
     out = ["<!doctype html><meta charset='utf-8'><title>Relecture de l'album</title>",
            "<style>body{font:15px/1.5 system-ui,sans-serif;max-width:900px;margin:40px auto;padding:0 16px;color:#222}"
@@ -130,10 +130,13 @@ def rapport_html(sections, chemin):
            "<h1>Relecture de l'album</h1><p class='m'>En vert : corrigé automatiquement. En orange : à vérifier. "
            "Pour qu'un mot ne soit plus signalé (nom propre, mot local…), ajoutez-le dans <b>mots_ignores.txt</b>.</p>"]
     total = 0
-    for titre, rem, ces in sections:
-        if not rem and not ces:
+    for titre, rem, ces, *rest in sections:
+        n_esp = rest[0] if rest else 0
+        if not rem and not ces and not n_esp:
             continue
         out.append(f"<h2>{e(titre)}</h2>")
+        if n_esp:
+            out.append(f"<div class='r ok c'>espaces corrigées : {n_esp}</div>")
         for avant, apres in ces:
             out.append(f"<div class='r ok c'>césure : {e(avant)} → <b>{e(apres)}</b></div>")
         for r in rem:
@@ -147,3 +150,55 @@ def rapport_html(sections, chemin):
         out.append("<p>Aucune remarque. 🎉</p>")
     Path(chemin).write_text("\n".join(out), encoding="utf-8")
     return total
+
+
+# ---------------------------------------------------------------- espaces (typographie française)
+NBSP = " "                       # espace insécable : la ponctuation ne part jamais seule à la ligne
+_URL = re.compile(r"(?:https?://|www\.)\S+|\S+@\S+\.\w+")
+_SMILEY = re.compile(r"[:;=]-?[)(DPpOo3/\\|*]|<3|\^\^|xD|XD")
+
+
+def normaliser_espaces(texte):
+    """Espaces à la française. Renvoie (texte, nombre d'endroits modifiés).
+    - une seule espace entre les mots, rien en fin de ligne, au plus une ligne vide d'affilée
+    - espace insécable avant ; : ! ? et à l'intérieur de « »
+    - pas d'espace avant , . … ) ni après (
+    - espace après , ; ! ? » quand un mot suit directement
+    Les liens, e-mails, heures (14:30), nombres (3,5) et smileys :) ne sont pas touchés."""
+    if not texte:
+        return texte, 0
+    gardes = []                                    # ce qui ne doit pas bouger est mis de côté
+
+    def garder(m):
+        gardes.append(m.group(0))
+        return f"{len(gardes) - 1}"
+
+    t = _SMILEY.sub(garder, _URL.sub(garder, texte))
+    avant = t
+    SP = "[  ]"                                  # espace normale ou insécable
+    t = t.replace("\t", " ").replace(" ", " ").replace(" ", NBSP)
+    t = re.sub(SP + "{2,}", " ", t)                                      # espaces multiples
+    t = re.sub(SP + "+\n", "\n", t)                                      # fin de ligne
+    t = re.sub("\n" + SP + "+", "\n", t)                                 # début de ligne
+    t = re.sub(r"\n{3,}", "\n\n", t)                                     # lignes vides
+    t = re.sub(SP + r"+([,.…)\]])", r"\1", t)                            # pas d'espace avant , . … )
+    t = re.sub(r"([(\[])" + SP + "+", r"\1", t)                          # ni après (
+    t = re.sub(r"(?<=\S)" + SP + r"*([;!?]+)", NBSP + r"\1", t)          # mot! -> mot !
+    t = re.sub(r"(?<=[^\s:])" + SP + r"*:(?=\s|$|[\"“«'])", NBSP + ":", t)   # mot: -> mot :  (pas 14:30)
+    t = re.sub(r":(?=[\"“«])", ": ", t)                                  # dit:"oui" -> dit : "oui"
+    t = re.sub("«" + SP + "*", "«" + NBSP, t)
+    t = re.sub(SP + "*»", NBSP + "»", t)
+    t = re.sub(r"»(?=[^\W_])", "» ", t)                                  # »dit -> » dit
+    t = re.sub(r"(?<=[^\W\d_]),(?=[^\W\d_])", ", ", t)                   # mot,mot -> mot, mot  (pas 3,5)
+    t = re.sub(r"([;!?])(?=[^\W\d_])", r"\1 ", t)                        # mot!mot -> mot! mot
+    t = re.sub(r"(?<=[a-zà-ÿ)])\.(?=[A-ZÀ-Ý][a-zà-ÿ])", ". ", t)            # fin.Début -> fin. Début  (pas U.S.A.)
+    t = re.sub("^" + SP + "+|" + SP + "+$", "", t)
+    n = _diff(avant, t)
+    t = re.sub("(\\d+)", lambda m: gardes[int(m.group(1))], t)
+    return t, n
+
+
+def _diff(a, b):
+    """Nombre d'endroits modifiés (pour le rapport)."""
+    import difflib
+    return sum(1 for op in difflib.SequenceMatcher(None, a, b, autojunk=False).get_opcodes() if op[0] != "equal")

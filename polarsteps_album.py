@@ -8,6 +8,7 @@ Usage :
 
 Options de relecture des récits (désactivées par défaut) :
   --recoller-cesures   supprime les tirets de fin de ligne qui coupent les mots (garde États-Unis, peut-être…)
+  --normaliser-espaces espaces à la française : « coucou ! », une seule espace entre les mots…
   --verifier           orthographe / grammaire / typographie avec LanguageTool -> rapport HTML à côté du PDF
   --corriger           comme --verifier, et applique les corrections sûres dans l'album (voir le rapport)
 
@@ -497,7 +498,7 @@ img { display: block; width: 100%; height: 100%; object-fit: contain }
 """
 
 
-def relire(steps, out_pdf, recoller=False, verifier=False, corriger=False, api_publique=False, ignores=None):
+def relire(steps, out_pdf, recoller=False, espaces=False, verifier=False, corriger=False, api_publique=False, ignores=None):
     """Nettoie / vérifie les récits avant la mise en page. Écrit un rapport HTML si --verifier/--corriger."""
     import texte
     sections, tool = [], None
@@ -510,20 +511,23 @@ def relire(steps, out_pdf, recoller=False, verifier=False, corriger=False, api_p
     mots_ign = texte.mots_ignores(ignores) if ignores else set()
     try:
         for s in steps:
-            desc, ces, rem = s.get("description") or "", [], []
+            desc, ces, rem, n_esp = s.get("description") or "", [], [], 0
             if recoller:
                 desc, ces = texte.recoller_cesures(desc)
+            if espaces:
+                desc, n_esp = texte.normaliser_espaces(desc)
             if tool is not None:
                 desc, rem = texte.verifier(desc, tool, mots_ign, corriger)
             s["description"] = desc
-            sections.append((s.get("display_name") or s.get("name") or "", rem, ces))
+            sections.append((s.get("display_name") or s.get("name") or "", rem, ces, n_esp))
     finally:
         if tool is not None:
             tool.close()
-    n_ces = sum(len(c) for _, _, c in sections)
     if recoller:
-        print(f"Césures recollées ou conservées : {n_ces}")
-    if tool is not None or recoller:
+        print(f"Césures recollées ou conservées : {sum(len(x[2]) for x in sections)}")
+    if espaces:
+        print(f"Espaces corrigées : {sum(x[3] for x in sections)}")
+    if tool is not None or recoller or espaces:
         chemin = Path(out_pdf).with_name(Path(out_pdf).stem + " - relecture.html")
         n = texte.rapport_html(sections, chemin)
         print(f"Rapport de relecture : {chemin} ({n} remarque{'s' if n > 1 else ''})")
@@ -532,7 +536,7 @@ def relire(steps, out_pdf, recoller=False, verifier=False, corriger=False, api_p
 def build(folder, out_pdf, n_steps=None, page_w=210, page_h=280, relecture=None):
     folder = Path(folder)
     trip, steps, route = load_trip(folder)
-    if relecture and any(relecture.get(k) for k in ("recoller", "verifier", "corriger")):
+    if relecture and any(relecture.get(k) for k in ("recoller", "espaces", "verifier", "corriger")):
         relire(steps, out_pdf, **relecture)
     tz = trip.get("timezone_id") or "Europe/Paris"
     all_steps = steps
@@ -781,6 +785,8 @@ if __name__ == "__main__":
     rl = ap.add_argument_group("relecture des récits (désactivée par défaut)")
     rl.add_argument("--recoller-cesures", action="store_true",
                     help="supprimer les tirets de fin de ligne qui coupent les mots (garde États-Unis, peut-être…)")
+    rl.add_argument("--normaliser-espaces", action="store_true",
+                    help="espaces à la française : « coucou ! », « (texte) », une seule espace entre les mots…")
     rl.add_argument("--verifier", action="store_true",
                     help="vérifier orthographe, grammaire et typographie (LanguageTool) : rapport HTML, texte inchangé")
     rl.add_argument("--corriger", action="store_true",
@@ -799,7 +805,7 @@ if __name__ == "__main__":
             print("\nUsage : python3 polarsteps_album.py <dossier_du_voyage> [sortie.pdf] [--format carre]")
         sys.exit(0)
     w, h = parse_format(a.format)
-    relecture = {"recoller": a.recoller_cesures, "verifier": a.verifier, "corriger": a.corriger,
+    relecture = {"recoller": a.recoller_cesures, "espaces": a.normaliser_espaces, "verifier": a.verifier, "corriger": a.corriger,
                  "api_publique": a.api_publique, "ignores": a.mots_ignores}
     rep, work = build(a.trip_dir, a.out_pdf, a.steps, w, h, relecture)
     for r in rep:
