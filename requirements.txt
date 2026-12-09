@@ -1,7 +1,6 @@
 pillow
 matplotlib
-geopandas==0.14.4  # >=1.0 n'embarque plus le fond de carte naturalearth_lowres
-pyogrio
+shapely
 playwright
 
 # relecture (facultatif : --recoller-cesures / --verifier / --corriger)

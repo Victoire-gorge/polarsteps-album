@@ -49,7 +49,7 @@ Erreur `No module named 'PIL'` (ou autre module) : l'environnement n'est pas act
 
 Pour un rendu identique dans Canva, installer les polices **Inter** et **Lora** (gratuites sur Google Fonts), qui existent aussi dans Canva.
 
-Le fond de carte détaillé (Natural Earth 1:50M, ~3 Mo) est téléchargé au premier lancement puis gardé en cache dans `~/.cache/polarsteps-album/` ; sans connexion, un fond simplifié est utilisé.
+Le fond de carte détaillé (Natural Earth 1:50M, ~3 Mo) est téléchargé au premier lancement puis gardé en cache dans `~/.cache/polarsteps-album/` ; sans connexion, le fond simplifié 1:110M fourni dans `data/` est utilisé. Données [Natural Earth](https://www.naturalearthdata.com), domaine public.
 
 ## 3. Générer l'album
 

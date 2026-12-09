@@ -153,9 +153,11 @@ MAP_SEA, MAP_LAND, MAP_VISITED, MAP_BORDER = "#D6E6EE", "#F3F0E8", "#F8DDD2", "#
 @functools.lru_cache(maxsize=1)
 def _world():
     """Fond de carte Natural Earth 1:50M (téléchargé une fois, puis mis en cache).
-    Sans connexion : repli sur le fond simplifié fourni avec geopandas."""
-    import geopandas as gpd
+    Sans connexion : repli sur le fond 1:110M fourni dans data/. Domaine public (naturalearthdata.com).
+    Renvoie une liste de pays : dict(iso2, name, name_fr, geom)."""
+    from shapely.geometry import shape
     cache = Path.home() / ".cache" / "polarsteps-album" / "ne_50m_admin_0_countries.geojson"
+    src = cache
     if not cache.exists():
         try:
             import urllib.request
@@ -164,13 +166,28 @@ def _world():
                 cache.write_bytes(r.read())
         except Exception as e:
             print("Fond de carte détaillé indisponible, fond simplifié utilisé :", e, file=sys.stderr)
-            w = gpd.read_file(gpd.datasets.get_path("naturalearth_lowres"))
-            w["iso2"], w["name_fr"] = None, None
-            return w
-    w = gpd.read_file(cache)
-    w["iso2"] = w["ISO_A2_EH"].where(w["ISO_A2_EH"] != "-99", w["ISO_A2"])
-    w["name_fr"] = w.get("NAME_FR", w["NAME"])
-    return w
+            src = Path(__file__).parent / "data" / "ne_110m_admin_0_countries.geojson"
+    out = []
+    for f in json.loads(src.read_text(encoding="utf-8"))["features"]:
+        p = f["properties"]
+        iso2 = p.get("ISO_A2_EH") if p.get("ISO_A2_EH") not in (None, "-99") else p.get("ISO_A2")
+        out.append({"iso2": iso2, "name": p.get("NAME"), "name_fr": p.get("NAME_FR") or p.get("NAME"),
+                    "geom": shape(f["geometry"])})
+    return out
+
+
+def _plot_geom(ax, geom, face, edge, lw):
+    """Dessine un (Multi)Polygon shapely avec matplotlib (trous compris)."""
+    from matplotlib.path import Path as MPath
+    from matplotlib.patches import PathPatch
+    polys = list(geom.geoms) if geom.geom_type == "MultiPolygon" else [geom] if geom.geom_type == "Polygon" else []
+    for poly in polys:
+        verts, codes = [], []
+        for ring in [poly.exterior, *poly.interiors]:
+            xy = list(ring.coords)
+            verts += xy
+            codes += [MPath.MOVETO] + [MPath.LINETO] * (len(xy) - 2) + [MPath.CLOSEPOLY]
+        ax.add_patch(PathPatch(MPath(verts, codes), facecolor=face, edgecolor=edge, linewidth=lw))
 
 
 def _km(a, b):
@@ -251,15 +268,14 @@ def draw_map(route, steps, out, highlight=None, size=(7, 8.5), mini=False, visit
     fig = plt.figure(figsize=size, dpi=300 if not mini else 250)
     ax = fig.add_axes([0, 0, 1, 1])
     ax.set_facecolor(MAP_SEA)
-    world = _world().copy()
-    world["geometry"] = world.geometry.apply(lambda g: sscale(g, xfact=kx, yfact=1, origin=(0, 0)))
+    world = [dict(c, geom=sscale(c["geom"], xfact=kx, yfact=1, origin=(0, 0))) for c in _world()]
     view = box(x0 - span, y0 - span, x1 + span, y1 + span)
-    world = world[world.intersects(view)]
-    vis = world["iso2"].isin(visited) if world["iso2"].notna().any() else \
-        world["name"].isin({s["location"].get("detail") for s in steps})
+    world = [c for c in world if c["geom"].intersects(view)]
+    for c in world:
+        c["vis"] = c["iso2"] in visited
     lw = 0.45 if not mini else 0.5
-    world[~vis].plot(ax=ax, color=MAP_LAND, edgecolor=MAP_BORDER, linewidth=lw)
-    world[vis].plot(ax=ax, color=MAP_VISITED, edgecolor=MAP_BORDER, linewidth=lw)
+    for c in world:
+        _plot_geom(ax, c["geom"], MAP_VISITED if c["vis"] else MAP_LAND, MAP_BORDER, lw)
 
     # tracé : segments enregistrés lissés ; trous (train de nuit, avion...) en pointillés courbes
     jump_km = max(60, 0.08 * span * 111)
@@ -362,8 +378,8 @@ def draw_map(route, steps, out, highlight=None, size=(7, 8.5), mini=False, visit
         lines = MultiLineString([d for d in drawn if len(d) > 1])
         inv = ax.transData.inverted()
         pstops = [Point(P(p)) for p in stops]
-        for _, c in world[vis].iterrows():
-            part = c.geometry.intersection(vbox)
+        for c in (c for c in world if c["vis"]):
+            part = c["geom"].intersection(vbox)
             if part.is_empty:
                 continue
             parts = list(part.geoms) if part.geom_type == "MultiPolygon" else [part]
