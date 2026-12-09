@@ -47,7 +47,7 @@ source .venv/bin/activate          # l'invite commence alors par (.venv)
 
 Erreur `No module named 'PIL'` (ou autre module) : l'environnement n'est pas activé, ou l'installation n'a pas été faite.
 
-Pour un rendu identique dans Canva, installer les polices **Inter** et **Lora** (gratuites sur Google Fonts), qui existent aussi dans Canva.
+Les polices **Inter** et **Lora** sont fournies dans `fonts/` (licence libre SIL OFL, voir les fichiers `OFL-*.txt`) : rien à installer. Elles existent aussi dans Canva, donc le PDF importé garde la même typographie.
 
 Le fond de carte détaillé (Natural Earth 1:50M, ~3 Mo) est téléchargé au premier lancement puis gardé en cache dans `~/.cache/polarsteps-album/` ; sans connexion, le fond simplifié 1:110M fourni dans `data/` est utilisé. Données [Natural Earth](https://www.naturalearthdata.com), domaine public.
 

@@ -31,6 +31,26 @@ PAPER = "#FFFFFF"
 PAGE_COST = 1.2         # plus haut = plus de photos par page (moins de pages), plus bas = photos plus grandes
 TITLE_FONT = "Lora"     # existe dans Canva
 BODY_FONT = "Inter"     # existe dans Canva
+FONTS_DIR = Path(__file__).parent / "fonts"   # polices fournies (licence OFL) : rien à installer
+
+
+@functools.lru_cache(maxsize=1)
+def _fonts_matplotlib():
+    """Déclare les polices du dossier fonts/ à matplotlib (cartes)."""
+    from matplotlib import font_manager
+    for f in sorted(FONTS_DIR.glob("*.ttf")):
+        font_manager.fontManager.addfont(str(f))
+
+
+def _font_faces():
+    """@font-face pointant vers les polices du dossier fonts/ (PDF)."""
+    u = lambda name: (FONTS_DIR / name).resolve().as_uri()
+    faces = [f"@font-face {{ font-family: 'Inter'; src: url('{u(f'Inter-{n}.ttf')}'); font-weight: {w} }}"
+             for n, w in (("Regular", 400), ("Medium", 500), ("SemiBold", 600), ("Bold", 700))]
+    faces += [f"@font-face {{ font-family: 'Lora'; src: url('{u(f'Lora-{n}.ttf')}'); font-weight: {w}; font-style: {st} }}"
+              for n, w, st in (("Regular", 400, "normal"), ("Medium", 500, "normal"), ("SemiBold", 600, "normal"),
+                               ("Bold", 700, "normal"), ("Italic", 400, "italic"), ("SemiBoldItalic", 600, "italic"))]
+    return "\n".join(faces) + "\n"
 
 # formats d'album prêts à l'emploi (largeur x hauteur en mm)
 FORMATS = {
@@ -238,6 +258,7 @@ def _clusters(steps, radius_km):
 def draw_map(route, steps, out, highlight=None, size=(7, 8.5), mini=False, visited=()):
     import matplotlib
     matplotlib.use("Agg")
+    _fonts_matplotlib()
     import matplotlib.pyplot as plt
     import matplotlib.patheffects as pe
     from shapely.affinity import scale as sscale
@@ -604,7 +625,7 @@ def build(folder, out_pdf, n_steps=None, page_w=210, page_h=280, relecture=None)
     css = (css.replace("__W__", str(page_w)).replace("__H__", str(page_h)).replace("__BODY__", BODY_FONT)
            .replace("__TITLE__", TITLE_FONT).replace("__INK__", INK).replace("__MUTED__", MUTED)
            .replace("__LINE__", LINE).replace("__ACCENT__", ACCENT).replace("__PAPER__", PAPER).replace("__FS__", f"{9.5 * kt:.2f}"))
-    doc = f"<!doctype html><html lang='fr'><meta charset='utf-8'><style>{css}</style><body class='{"land wide" if landscape else ("wide" if page_w / page_h >= 0.9 else "")}'>{''.join(pages)}</body></html>"
+    doc = f"<!doctype html><html lang='fr'><meta charset='utf-8'><style>{_font_faces()}{css}</style><body class='{"land wide" if landscape else ("wide" if page_w / page_h >= 0.9 else "")}'>{''.join(pages)}</body></html>"
     (work / "album.html").write_text(doc)
 
     # ---- rendu + ajustement automatique des textes trop longs
