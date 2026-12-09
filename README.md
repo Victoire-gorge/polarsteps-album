@@ -63,6 +63,8 @@ python3 polarsteps_album.py chemin/vers/trip/mon-voyage_123456 album.pdf
 # choisir le format de l'album
 python3 polarsteps_album.py chemin/vers/trip/mon-voyage_123456 album.pdf --format carre
 
+# si album.pdf existe déjà, l'album est exporté en album_1.pdf, puis album_2.pdf… (rien n'est écrasé)
+
 # lister les formats disponibles
 python3 polarsteps_album.py --formats
 

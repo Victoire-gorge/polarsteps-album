@@ -771,6 +771,17 @@ def build(folder, out_pdf, n_steps=None, page_w=210, page_h=280, relecture=None)
     return report, work
 
 
+def chemin_libre(chemin):
+    """album.pdf existe déjà -> album_1.pdf, puis album_2.pdf… (rien n'est jamais écrasé)."""
+    p = Path(chemin)
+    if not p.exists():
+        return p
+    i = 1
+    while (p.with_name(f"{p.stem}_{i}{p.suffix}")).exists():
+        i += 1
+    return p.with_name(f"{p.stem}_{i}{p.suffix}")
+
+
 if __name__ == "__main__":
     ap = argparse.ArgumentParser(
         description="Export Polarsteps -> album PDF importable dans Canva.",
@@ -805,9 +816,12 @@ if __name__ == "__main__":
             print("\nUsage : python3 polarsteps_album.py <dossier_du_voyage> [sortie.pdf] [--format carre]")
         sys.exit(0)
     w, h = parse_format(a.format)
+    sortie = chemin_libre(a.out_pdf)
+    if str(sortie) != a.out_pdf:
+        print(f"{a.out_pdf} existe déjà : export vers {sortie}")
     relecture = {"recoller": a.recoller_cesures, "espaces": a.normaliser_espaces, "verifier": a.verifier, "corriger": a.corriger,
                  "api_publique": a.api_publique, "ignores": a.mots_ignores}
-    rep, work = build(a.trip_dir, a.out_pdf, a.steps, w, h, relecture)
+    rep, work = build(a.trip_dir, sortie, a.steps, w, h, relecture)
     for r in rep:
         print(r)
-    print("OK ->", a.out_pdf, "| fichiers de travail :", work)
+    print("OK ->", sortie, "| fichiers de travail :", work)
