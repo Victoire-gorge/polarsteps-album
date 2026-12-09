@@ -19,16 +19,37 @@ Dans l'archive, chaque voyage est un dossier `trip/<nom-du-voyage>_<id>/` qui co
 
 > Compte créé avec « Se connecter avec Apple » : il faut d'abord définir un mot de passe via « Mot de passe oublié » (l'adresse e-mail du compte est parfois une adresse relais `@privaterelay.appleid.com`).
 
-## 2. Installation
+## 2. Installation (une seule fois)
+
+Il faut **Python 3.10 ou plus récent** ([python.org](https://www.python.org/downloads/)). Puis, dans le dossier du projet :
 
 ```bash
+./install.sh
+```
+
+Le script crée un environnement Python propre au projet (dossier `.venv`, non versionné), y installe les bibliothèques de `requirements.txt` et le navigateur qui fabrique le PDF. Il prévient aussi si Java manque (utile seulement pour le correcteur, voir plus bas).
+
+<details><summary>Installation manuelle (Windows, ou si vous préférez)</summary>
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate          # Windows : .venv\Scripts\activate
 pip install -r requirements.txt
 playwright install chromium
 ```
+</details>
 
-Le fond de carte détaillé (Natural Earth 1:50M, ~3 Mo) est téléchargé au premier lancement puis gardé en cache dans `~/.cache/polarsteps-album/` ; sans connexion, un fond simplifié est utilisé.
+**À chaque nouveau terminal**, réactivez l'environnement avant de lancer le script :
+
+```bash
+source .venv/bin/activate          # l'invite commence alors par (.venv)
+```
+
+Erreur `No module named 'PIL'` (ou autre module) : l'environnement n'est pas activé, ou l'installation n'a pas été faite.
 
 Pour un rendu identique dans Canva, installer les polices **Inter** et **Lora** (gratuites sur Google Fonts), qui existent aussi dans Canva.
+
+Le fond de carte détaillé (Natural Earth 1:50M, ~3 Mo) est téléchargé au premier lancement puis gardé en cache dans `~/.cache/polarsteps-album/` ; sans connexion, un fond simplifié est utilisé.
 
 ## 3. Générer l'album
 
