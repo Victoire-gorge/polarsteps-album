@@ -6,6 +6,11 @@ Usage :
   python3 polarsteps_album.py <dossier_du_voyage> <sortie.pdf> [--format carre] [--steps 3]
   python3 polarsteps_album.py --formats      # liste des formats
 
+Options de relecture des récits (désactivées par défaut) :
+  --recoller-cesures   supprime les tirets de fin de ligne qui coupent les mots (garde États-Unis, peut-être…)
+  --verifier           orthographe / grammaire / typographie avec LanguageTool -> rapport HTML à côté du PDF
+  --corriger           comme --verifier, et applique les corrections sûres dans l'album (voir le rapport)
+
 <dossier_du_voyage> = le dossier du voyage dans l'export Polarsteps
 (celui qui contient trip.json, locations.json et un sous-dossier par étape).
 """
@@ -441,7 +446,7 @@ img { display: block; width: 100%; height: 100%; object-fit: contain }
 .step .where { font-size: 10pt; color: __MUTED__; line-height: 1.5 }
 .step .mini { flex: 0 0 30mm; height: 30mm; border-radius: 50%; overflow: hidden; border: 1px solid __LINE__ }
 .step .text { flex: 1 1 auto; min-height: 0; column-count: 2; column-gap: 8mm; font-size: __FS__pt; line-height: 1.5; overflow: hidden; column-fill: auto }
-.step .text p { margin-bottom: 2.4mm; text-align: left; hyphens: auto }
+.step .text p { margin-bottom: 2.4mm; text-align: justify; hyphens: manual }
 
 /* pages photo */
 .wide .grid { grid-template-columns: 1fr 1fr 1fr; margin-top: 10mm }
@@ -455,9 +460,43 @@ img { display: block; width: 100%; height: 100%; object-fit: contain }
 """
 
 
-def build(folder, out_pdf, n_steps=None, page_w=210, page_h=280):
+def relire(steps, out_pdf, recoller=False, verifier=False, corriger=False, api_publique=False, ignores=None):
+    """Nettoie / vérifie les récits avant la mise en page. Écrit un rapport HTML si --verifier/--corriger."""
+    import texte
+    sections, tool = [], None
+    if verifier or corriger:
+        try:
+            tool = texte.outil(api_publique)
+        except Exception as e:
+            print("Correcteur indisponible (LanguageTool) :", e, file=sys.stderr)
+            print("-> installez Java 17+ et `pip install language_tool_python`, ou ajoutez --api-publique.", file=sys.stderr)
+    mots_ign = texte.mots_ignores(ignores) if ignores else set()
+    try:
+        for s in steps:
+            desc, ces, rem = s.get("description") or "", [], []
+            if recoller:
+                desc, ces = texte.recoller_cesures(desc)
+            if tool is not None:
+                desc, rem = texte.verifier(desc, tool, mots_ign, corriger)
+            s["description"] = desc
+            sections.append((s.get("display_name") or s.get("name") or "", rem, ces))
+    finally:
+        if tool is not None:
+            tool.close()
+    n_ces = sum(len(c) for _, _, c in sections)
+    if recoller:
+        print(f"Césures recollées ou conservées : {n_ces}")
+    if tool is not None or recoller:
+        chemin = Path(out_pdf).with_name(Path(out_pdf).stem + " - relecture.html")
+        n = texte.rapport_html(sections, chemin)
+        print(f"Rapport de relecture : {chemin} ({n} remarque{'s' if n > 1 else ''})")
+
+
+def build(folder, out_pdf, n_steps=None, page_w=210, page_h=280, relecture=None):
     folder = Path(folder)
     trip, steps, route = load_trip(folder)
+    if relecture and any(relecture.get(k) for k in ("recoller", "verifier", "corriger")):
+        relire(steps, out_pdf, **relecture)
     tz = trip.get("timezone_id") or "Europe/Paris"
     all_steps = steps
     work = Path(tempfile.mkdtemp(prefix="album_"))
@@ -702,6 +741,17 @@ if __name__ == "__main__":
     ap.add_argument("-f", "--format", default="portrait",
                     help="format de l'album : nom (portrait, paysage, carre, a4...) ou LxH en mm (défaut : portrait)")
     ap.add_argument("--formats", action="store_true", help="afficher les formats disponibles")
+    rl = ap.add_argument_group("relecture des récits (désactivée par défaut)")
+    rl.add_argument("--recoller-cesures", action="store_true",
+                    help="supprimer les tirets de fin de ligne qui coupent les mots (garde États-Unis, peut-être…)")
+    rl.add_argument("--verifier", action="store_true",
+                    help="vérifier orthographe, grammaire et typographie (LanguageTool) : rapport HTML, texte inchangé")
+    rl.add_argument("--corriger", action="store_true",
+                    help="comme --verifier, et appliquer les corrections sûres dans l'album")
+    rl.add_argument("--api-publique", action="store_true",
+                    help="utiliser LanguageTool en ligne au lieu d'une installation locale (le texte est envoyé à leurs serveurs)")
+    rl.add_argument("--mots-ignores", default=None,
+                    help="fichier texte : un mot par ligne à ne jamais signaler (noms propres, mots locaux)")
     a = ap.parse_args()
     if a.formats or not a.trip_dir:
         print("Formats disponibles (--format) :")
@@ -712,7 +762,9 @@ if __name__ == "__main__":
             print("\nUsage : python3 polarsteps_album.py <dossier_du_voyage> [sortie.pdf] [--format carre]")
         sys.exit(0)
     w, h = parse_format(a.format)
-    rep, work = build(a.trip_dir, a.out_pdf, a.steps, w, h)
+    relecture = {"recoller": a.recoller_cesures, "verifier": a.verifier, "corriger": a.corriger,
+                 "api_publique": a.api_publique, "ignores": a.mots_ignores}
+    rep, work = build(a.trip_dir, a.out_pdf, a.steps, w, h, relecture)
     for r in rep:
         print(r)
     print("OK ->", a.out_pdf, "| fichiers de travail :", work)

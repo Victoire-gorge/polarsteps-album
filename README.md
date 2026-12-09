@@ -66,6 +66,24 @@ La mise en page s'adapte au format : marges et tailles de texte proportionnelles
 
 Si un récit est trop long pour la page (petits formats), la police est légèrement réduite, puis le texte continue sur une page « suite » ; il n'est jamais coupé.
 
+### Relecture des récits (options)
+
+Désactivées par défaut, à ajouter à la commande selon les besoins :
+
+| Option | Effet |
+|---|---|
+| `--recoller-cesures` | Supprime les tirets de fin de ligne qui coupent les mots (`beau-⏎coup` → `beaucoup`) et garde les vrais traits d'union (`États-Unis`, `peut-être`, `dis-moi`, `a-t-il`, `tuk-tuk`). Le choix s'appuie sur un dictionnaire français et sur le reste du texte. |
+| `--verifier` | Vérifie orthographe, grammaire, accents et typographie avec [LanguageTool](https://languagetool.org) et écrit un rapport `… - relecture.html` à côté du PDF. Le texte de l'album n'est pas modifié. |
+| `--corriger` | Comme `--verifier`, et applique dans l'album les corrections sûres (orthographe, accords, typographie). Les mots inconnus avec majuscule (noms de lieux) ne sont jamais modifiés, sauf pour ajouter un accent oublié (`Etats` → `États`). Tout ce qui a été changé est listé en vert dans le rapport. |
+| `--mots-ignores fichier.txt` | Mots à ne jamais signaler (un par ligne) : noms propres, mots locaux, expressions familières. |
+| `--api-publique` | Utilise LanguageTool en ligne au lieu d'une installation locale. Plus simple, mais le texte est envoyé à leurs serveurs. |
+
+```bash
+python3 polarsteps_album.py chemin/vers/trip/mon-voyage_123456 album.pdf --recoller-cesures --corriger --mots-ignores mots_ignores.txt
+```
+
+LanguageTool en local demande Java 17 ou plus ; il télécharge environ 250 Mo au premier lancement. Aucun modèle d'IA n'est utilisé : ce sont des règles de grammaire, rapides et prévisibles. Les récits sont justifiés, sans césure automatique.
+
 ## 4. Ouvrir dans Canva
 
 Sur l'accueil de Canva : **Importer** → choisir le PDF (ou le glisser-déposer).

@@ -3,3 +3,7 @@ matplotlib
 geopandas==0.14.4  # >=1.0 n'embarque plus le fond de carte naturalearth_lowres
 pyogrio
 playwright
+
+# relecture (facultatif : --recoller-cesures / --verifier / --corriger)
+pyspellchecker
+language_tool_python   # + Java 17 ou plus pour le correcteur en local
